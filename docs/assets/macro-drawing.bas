@@ -14,11 +14,11 @@ End Function
 
 Function DrwTemplate(ask As Boolean) As String
     ' A .drwdot drawing template or a .slddrt sheet format, picked once and kept in the registry.
-    Dim t As String, cfg As String, disp As String
+    Dim t As String, cfg As String, disp As String, opts As Long
     t = GetSetting("AUTO3D", "Drawing", "Template", "")
     If ask Or Not DrwHas(t) Then
         t = swApp.GetOpenFileName("AUTO3D: choose your drawing template (.drwdot) or sheet format (.slddrt). Cancel = SOLIDWORKS default", _
-            t, "Drawing template or sheet format (*.drwdot;*.slddrt)|*.drwdot;*.slddrt|", 0, cfg, disp)
+            t, "Drawing template or sheet format (*.drwdot;*.slddrt)|*.drwdot;*.slddrt|", opts, cfg, disp)
         SaveSetting "AUTO3D", "Drawing", "Template", t
     End If
     DrwTemplate = t
@@ -349,10 +349,11 @@ End Function
 Function OpenForDrawing() As Object
     ' Asks for a STEP or SOLIDWORKS part and opens it. A STEP file is saved as .SLDPRT beside
     ' it first, because a drawing has to point at a SOLIDWORKS part.
-    Dim f As String, cfg As String, disp As String, mdl As Object, e As Long, wn As Long, tgt As String
+    ' OpenOptions is ByRef Long: a literal 0 there is a Type mismatch (error 13) in SOLIDWORKS 2018.
+    Dim f As String, cfg As String, disp As String, opts As Long, mdl As Object, e As Long, wn As Long, tgt As String
     Set OpenForDrawing = Nothing
     f = swApp.GetOpenFileName("AUTO3D: choose the part to make a drawing of", "", _
-        "Parts (*.sldprt;*.step;*.stp)|*.sldprt;*.step;*.stp|", 0, cfg, disp)
+        "Parts (*.sldprt;*.step;*.stp)|*.sldprt;*.step;*.stp|", opts, cfg, disp)
     If f = "" Then Exit Function
     If LCase(Right(f, 7)) = ".sldprt" Then
         Set mdl = swApp.OpenDoc6(f, 1, 1, "", e, wn)

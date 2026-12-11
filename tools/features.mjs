@@ -114,13 +114,16 @@ function vbaProblems(text) {
     else if (/^(Const|Dim) /.test(l) && stack.length === 0 && defs.size) out.push(`module-level line after a procedure: ${l}`);
   }
   if (stack.length) out.push(`not closed: ${stack.join(", ")}`);
+  // GetOpenFileName's OpenOptions is ByRef Long: a literal there is error 13 in SOLIDWORKS 2018.
+  if (/GetOpenFileName\((?:[^"()]|"[^"]*")*?,\s*\d+\s*,\s*\w+\s*,\s*\w+\s*\)/.test(text.replace(/ _\r\n\s*/g, " "))) out.push("GetOpenFileName gets a literal OpenOptions");
   for (const call of text.matchAll(/\b(Drw\w+|MakeDrawing)\b/g)) if (!defs.has(call[1])) out.push(`calls undefined ${call[1]}`);
   return [...new Set(out)];
 }
 {
   const t = A.tryBuild({ name: "Base plate", features: [plate(100, 50, 10), hole("F2", [[10, -10]], 5, 10)] });
   const plain = M.render(t.result.steps, "Base plate"), withDrw = M.render(t.result.steps, "Base plate", { drawing: true });
-  const probs = [...vbaProblems(withDrw), ...vbaProblems(M.drawingMacro())];
+  const probs = [...vbaProblems(withDrw), ...vbaProblems(M.drawingMacro()),
+    ...vbaProblems(fs.readFileSync(`${root}docs/assets/AUTO_DESIGN_3D.swb`, "utf8").replace(/\r?\n/g, "\r\n"))];
   const ok = !/MakeDrawing/.test(plain) && /MakeDrawing\(Part, "Base plate"\)/.test(withDrw) && !probs.length;
   if (!ok) bad++;
   console.log(ok ? "ok  " : "FAIL", "2D drawing macro", probs.join("; "));

@@ -9,7 +9,7 @@ Sub main()
     Dim folder As String, f As String, best As String
     Dim t As Date, bestT As Date
     Dim cfg As String, disp As String
-    Dim errCode As Long
+    Dim errCode As Long, opts As Long
     Set swApp = Application.SldWorks
 
     On Error Resume Next
@@ -29,7 +29,7 @@ Sub main()
 
     If best = "" Then
         best = swApp.GetOpenFileName("Choose the macro downloaded from AUTO DESIGN 3D", folder & "\", _
-            "AUTO DESIGN 3D macro (*.swb)|*.swb|", 0, cfg, disp)
+            "AUTO DESIGN 3D macro (*.swb)|*.swb|", opts, cfg, disp)
         If best = "" Then Exit Sub
     End If
 
