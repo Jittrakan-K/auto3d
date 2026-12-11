@@ -3,7 +3,7 @@
 ' dimensions (edges and hole centres from one corner), hole callouts grouped by size
 ' ("4x dia 4.2 THRU, M5x0.8 - 6H THRU"), a side view with the thickness, a top view for
 ' parts that are not plates, a shaded isometric, centre marks, and the title block filled
-' from custom properties. The drawing template is chosen once on this PC and remembered.
+' from custom properties; a PDF is saved beside it. The drawing template is chosen once on this PC and remembered.
 Function DrwHas(p As String) As Boolean
     DrwHas = False
     If p = "" Then Exit Function
@@ -424,6 +424,9 @@ Function MakeDrawing(mdl As Object, title As String) As String
     Else
         MakeDrawing = "Drawing (scale " & IIf(s >= 1, s & ":1", "1:" & CLng(1 / s)) & ", " & _
             (DrwDims(vM) + DrwDims(vR) + DrwDims(vT)) & " dimensions): " & outPath
+        ' A PDF beside it, to print or send without SOLIDWORKS.
+        outPath = Left(outPath, Len(outPath) - 7) & ".PDF"
+        If drw.SaveAs3(outPath, 0, 1) = 0 Then MakeDrawing = MakeDrawing & vbCrLf & "PDF: " & outPath
     End If
 End Function
 

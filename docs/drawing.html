@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f6f6f9">
 <meta name="description" content="Turn a STEP file into a 2D drawing with views, dimensions and a title block">
-<link rel="stylesheet" href="style.css?v=202612112030">
+<link rel="stylesheet" href="style.css?v=202612112100">
 </head>
 <body class="drawing-page">
 <div class="app">
@@ -32,21 +32,21 @@
 
     <section class="sw-setup sw-drawing" aria-labelledby="sw-drw-h">
       <h2 id="sw-drw-h">In SOLIDWORKS, with your template</h2>
-      <p class="muted small">From a STEP or SOLIDWORKS part you already have: a real .SLDDRW with ordinate dimensions, hole callouts, side and isometric views and your title block</p>
+      <p class="muted small">From a STEP or SOLIDWORKS part you already have: a real .SLDDRW (and a PDF) with ordinate dimensions, hole callouts, side and isometric views and your title block. Download once and keep it, or put it on a toolbar button</p>
       <ol class="sw-steps">
         <li><span>Download the drawing macro</span><button id="dw-sw-macro" class="cell-btn inline" type="button">Download</button></li>
         <li><span>In SOLIDWORKS: Tools › Macro › Run, pick <b>AUTO3D_DRAWING.swb</b>, then your .STEP or .SLDPRT (or open the part first)</span></li>
         <li><span>First time only: pick your template (<b>.drwdot</b> or <b>.slddrt</b>) and type your name for DSGN./DRW.</span></li>
-        <li><span>The .SLDDRW is saved next to the part</span></li>
+        <li><span>The .SLDDRW and a PDF are saved next to the part</span></li>
       </ol>
     </section>
 
     <form id="dw-form" class="composer">
       <label>Part</label>
-      <div id="dw-drop" class="drop big" tabindex="0" role="button" aria-label="Choose a STEP file">
+      <div id="dw-drop" class="drop big" tabindex="0" role="button" aria-label="Choose a STEP or SLDPRT file">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
-        <span><strong id="dw-file-name">Choose a STEP file</strong><small>.step or .stp, drop it here</small></span>
-        <input id="dw-file" type="file" accept=".step,.stp,.STEP,.STP" hidden>
+        <span><strong id="dw-file-name">Choose a STEP or SLDPRT file</strong><small>.step / .stp: PDF and DXF here. .sldprt: with the macro above</small></span>
+        <input id="dw-file" type="file" accept=".step,.stp,.STEP,.STP,.sldprt,.SLDPRT" hidden>
       </div>
       <button id="dw-use-current" class="btn" type="button" hidden>Use the part from the builder</button>
 
@@ -126,6 +126,6 @@
     </div>
   </aside>
 </div>
-<script type="module" src="drawing-page.js?v=202612112030"></script>
+<script type="module" src="drawing-page.js?v=202612112100"></script>
 </body>
 </html>
