@@ -5,6 +5,10 @@ export function useHelpers(text) { HELPERS = text; }
 // Subs for pattern, mirror, rib, sheet metal, sweep and loft; added only to macros that use them,
 // so a macro for the original feature set stays the same as the desktop app's.
 export function useFeatureHelpers(text) { FEATURE_HELPERS = text; }
+// Subs that turn the saved part into a 2D drawing (docs/assets/macro-drawing.bas); added only
+// when the drawing is asked for, so the default macro still matches the desktop app's.
+let DRAWING_HELPERS = "";
+export function useDrawingHelpers(text) { DRAWING_HELPERS = text; }
 
 const ascii = (text, fallback) => (text || "").replace(/[^A-Za-z0-9 _.\-]/g, "").trim() || fallback;
 
@@ -133,7 +137,7 @@ function stepSub(i, step, steps) {
   return lines.join("\n");
 }
 
-export function render(steps, partName) {
+export function render(steps, partName, { drawing = false } = {}) {
   const fileName = ascii(partName, "AutoDesign_Part").replaceAll(" ", "_");
   const calls = steps.map((_, i) => `    Step${i + 1}`).join("\n");
   const subs = steps.map((s, i) => stepSub(i + 1, s, steps)).join("\n\n");
@@ -174,14 +178,46 @@ ${calls}
     folder = swApp.GetCurrentMacroPathFolder
     target = folder & "\\${fileName}.SLDPRT"
     Part.SaveAs3 target, 0, 1
-    If Problems = "" Then
+${drawing ? `    target = target & vbCrLf & MakeDrawing(Part, "${ascii(partName, fileName)}")\n` : ""}    If Problems = "" Then
         MsgBox "Done. All features match the STEP model." & vbCrLf & target
     Else
         MsgBox "Saved, but check these features:" & vbCrLf & Problems & vbCrLf & target
     End If
 End Sub
 `;
-  const extra = steps.some((s) => s.native) ? "\n" + FEATURE_HELPERS : "";
-  const text = head + "\n" + subs + "\n" + HELPERS + extra;
-  return text.split(/\r\n|\n|\r/).filter((_, i, a) => !(i === a.length - 1 && _ === "")).join("\r\n") + "\r\n";
+  const extra = (steps.some((s) => s.native) ? "\n" + FEATURE_HELPERS : "") + (drawing ? "\n" + DRAWING_HELPERS : "");
+  return crlf(head + "\n" + subs + "\n" + HELPERS + extra);
+}
+
+const crlf = (text) => text.split(/\r\n|\n|\r/).filter((_, i, a) => !(i === a.length - 1 && _ === "")).join("\r\n") + "\r\n";
+
+// Stand-alone macro: makes the drawing of the part open in SOLIDWORKS (any part, also one from
+// a supplier). Run it with no part open to choose the template and the name again.
+export function drawingMacro() {
+  return crlf(`' AUTO3D drawing macro for SOLIDWORKS 2018 (build 2026-12-11d)
+' Open a part, then Tools > Macro > Run and choose this .swb file (or paste it into a .swp on a toolbar button).
+' It saves <part>.SLDDRW next to the part with front, top, right and isometric views,
+' the part's dimensions, hole callouts, centre marks and the title block filled in.
+Option Explicit
+Dim swApp As Object
+
+Sub main()
+    Dim mdl As Object, nm As String
+    Set swApp = Application.SldWorks
+    Set mdl = swApp.ActiveDoc
+    If mdl Is Nothing Then
+        DrwTemplate True
+        DrwName True
+        MsgBox "Saved. Open a part and run this macro again to make its drawing."
+        Exit Sub
+    End If
+    If mdl.GetType <> 1 Then
+        MsgBox "Open a part (.SLDPRT) first. Drawings of assemblies are not made by this macro."
+        Exit Sub
+    End If
+    nm = Mid(mdl.GetPathName, InStrRev(mdl.GetPathName, "\\") + 1)
+    If InStrRev(nm, ".") > 0 Then nm = Left(nm, InStrRev(nm, ".") - 1)
+    MsgBox MakeDrawing(mdl, nm)
+End Sub
+` + "\n" + DRAWING_HELPERS);
 }

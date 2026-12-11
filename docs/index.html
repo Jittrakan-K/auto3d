@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f6f6f9">
 <meta name="description" content="Build STEP files and SOLIDWORKS 2018+ parts from a command or a drawing">
-<link rel="stylesheet" href="style.css?v=202612111600">
+<link rel="stylesheet" href="style.css?v=202612111830">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
@@ -199,6 +199,7 @@
         <div class="file-card">
           <span class="file-ic"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 8L4.5 12l4 4M15.5 8l4 4-4 4"/></svg></span>
           <div><h3>SOLIDWORKS macro <small>.swb, nothing to install</small></h3><p>Builds the feature tree in 2018+</p></div>
+          <label class="check"><input id="with-drawing" type="checkbox" checked> Also make the 2D drawing (.SLDDRW)</label>
           <button id="dl-sw" disabled class="btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 19.5h14"/></svg> Download</button>
         </div>
       </div>
@@ -262,6 +263,15 @@
         </ol>
       </section>
 
+      <section class="sw-group">
+        <h3>2D drawing (.SLDDRW)</h3>
+        <ol class="sw-steps">
+          <li><span>Tick <b>Also make the 2D drawing</b> on the macro card. The .SLDDRW is saved next to the part</span></li>
+          <li><span>The first time, SOLIDWORKS asks for your drawing template (<b>.drwdot</b>) or sheet format (<b>.slddrt</b>) and your name for DSGN./DRW. Both are remembered on that PC</span></li>
+          <li><span>For any part already open</span><button id="dl-drawing-macro" class="cell-btn inline" type="button">Download</button></li>
+        </ol>
+      </section>
+
       <p class="sw-note">Saved in the SOLIDWORKS version that runs it. No button? Use Tools › Macro › Run</p>
     </details>
   </aside>
@@ -297,6 +307,6 @@
     </div>
   </form>
 </dialog>
-<script type="module" src="app.js?v=202612111600"></script>
+<script type="module" src="app.js?v=202612111830"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@ R.setOC(await opencascade({ locateFile: () => wasm }));
 E.useKernel(R);
 M.useHelpers(fs.readFileSync(`${root}docs/assets/macro-helpers.bas`, "utf8"));
 M.useFeatureHelpers(fs.readFileSync(`${root}docs/assets/macro-features.bas`, "utf8"));
+M.useDrawingHelpers(fs.readFileSync(`${root}docs/assets/macro-drawing.bas`, "utf8"));
 
 const PI = Math.PI;
 const plate = (L, W, T) => ({ id: "F1", type: "extrude", name: "Plate", plane: "Top", sketch: [{ type: "rect", cx: L / 2, cy: -W / 2, w: L, h: W }], depth: T });
@@ -96,6 +97,33 @@ for (const [label, features, want] of [
   const ok = t.error && want.test(t.error);
   if (!ok) bad++;
   console.log(ok ? "ok  " : "FAIL", label, "->", (t.error || "built").split("\n").pop());
+}
+// The 2D drawing: added only when asked for, and its VBA blocks are balanced
+// (SOLIDWORKS is not available here, so this is a structure check, not a run).
+function vbaProblems(text) {
+  const stack = [], out = [], defs = new Set();
+  for (const raw of text.split("\r\n")) {
+    const l = raw.replace(/'.*$/, "").trim();
+    let m;
+    if ((m = l.match(/^(?:Private |Public )?(Sub|Function) (\w+)/))) { defs.add(m[2]); stack.push(m[1]); }
+    else if ((m = l.match(/^End (Sub|Function|If|With)$/))) { if (stack.pop() !== m[1]) out.push(`unbalanced ${l}`); }
+    else if (/^If .* Then$/.test(l)) stack.push("If");
+    else if (/^(For|Do)\b/.test(l)) stack.push(l.split(" ")[0]);
+    else if (/^Next\b/.test(l)) { if (stack.pop() !== "For") out.push(`unbalanced ${l}`); }
+    else if (/^Loop\b/.test(l)) { if (stack.pop() !== "Do") out.push(`unbalanced ${l}`); }
+    else if (/^(Const|Dim) /.test(l) && stack.length === 0 && defs.size) out.push(`module-level line after a procedure: ${l}`);
+  }
+  if (stack.length) out.push(`not closed: ${stack.join(", ")}`);
+  for (const call of text.matchAll(/\b(Drw\w+|MakeDrawing)\b/g)) if (!defs.has(call[1])) out.push(`calls undefined ${call[1]}`);
+  return [...new Set(out)];
+}
+{
+  const t = A.tryBuild({ name: "Base plate", features: [plate(100, 50, 10), hole("F2", [[10, -10]], 5, 10)] });
+  const plain = M.render(t.result.steps, "Base plate"), withDrw = M.render(t.result.steps, "Base plate", { drawing: true });
+  const probs = [...vbaProblems(withDrw), ...vbaProblems(M.drawingMacro())];
+  const ok = !/MakeDrawing/.test(plain) && /MakeDrawing\(Part, "Base plate"\)/.test(withDrw) && !probs.length;
+  if (!ok) bad++;
+  console.log(ok ? "ok  " : "FAIL", "2D drawing macro", probs.join("; "));
 }
 console.log(bad ? `${bad} failure(s)` : "all feature checks passed");
 process.exit(bad ? 1 : 0);
