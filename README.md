@@ -87,7 +87,12 @@ AI ส่งเพียงแผน JSON ระบบไม่รันโค�
 
 ## ขอบเขต
 - สร้างได้: Extrude, Cut, Revolve, Hole (รวม Counterbore และ Countersink), Fillet, Chamfer
-- ยังไม่รองรับ: Assembly, Sheet Metal, Loft, Sweep, เกลียวจริง, การสร้าง Drawing
+- เฉพาะเว็บ GitHub Pages: Linear Pattern, Circular Pattern, Mirror, Rib, Sweep, Loft, Sheet Metal (Base Flange)
+  - มาโครสั่ง SOLIDWORKS สร้างเป็นฟีเจอร์จริงของ SOLIDWORKS ก่อน ถ้า SOLIDWORKS ไม่รับหรือปริมาตรไม่ตรง Pattern, Mirror, Rib และ Sheet Metal จะสร้างแทนด้วย Extrude/Cut ที่ได้รูปทรงเดียวกัน ส่วน Sweep และ Loft จะแจ้งให้สร้างเองในข้อความตอนจบ
+  - ฟีเจอร์ชุดนี้ยังไม่ได้ทดสอบใน SOLIDWORKS จริง
+  - Rib ยืดถึงกรอบนอกของชิ้นงาน เหมาะกับครีบเสริมมุม
+- ตรวจเทียบ Drawing: ขนาดรวม จำนวนรู และจำนวนรูแต่ละขนาด ถ้าไม่ตรงจะส่งกลับให้ AI แก้ และขึ้นในกล่อง Please confirm พร้อมค่าที่ AI ประมาณเอง
+- ยังไม่รองรับ: Assembly, เกลียวจริง, Draft บนผิว, การสร้าง Drawing
 - สเก็ตช์ใน SLDPRT ยังไม่มี Dimension และ Relation แต่ความลึกของฟีเจอร์แก้ได้ตามปกติ
 - ไม่อ่าน DWG ให้ Save As เป็น DXF หรือ PDF ก่อน
 - โมเดลจาก Drawing ต้องให้วิศวกรตรวจก่อนนำไปผลิตเสมอ
@@ -123,6 +128,8 @@ design/         ไฟล์ดีไซน์และภาพเรนเด�
 - คัดลอก `.env.example` เป็น `.env` แล้วใส่ API key ไฟล์ `.env` ไม่ถูกส่งขึ้น GitHub
 - แก้ `app/plan.py`, `app/sw_macro.py` หรือ `examples/` แล้วรัน `python -m tools.export_web_assets` เพื่ออัปเดต `docs/`
 - ตรวจว่าเว็บได้ผลเหมือนแอป: `python -m tools.dump_reference` แล้ว `cd tools && npm install && npm run parity`
+- ตรวจฟีเจอร์ที่มีเฉพาะเว็บ: `cd tools && npm install && node features.mjs`
+- `docs/assets/system-prompt.txt`, `chat-format.txt`, `plan-schema.json` และ `macro-features.bas` แก้ที่ `docs/` โดยตรง (เว็บใหม่กว่าแอปบนเครื่อง) อย่ารัน `tools.export_web_assets` ทับไฟล์เหล่านี้
 - เอาขึ้น GitHub: เปิดโฟลเดอร์นี้ใน GitHub Desktop แล้วเลือก Add local repository หรือรัน `git init`, `git add .`, `git commit -m "AUTO DESIGN 3D"` แล้ว push
 
 ## สัญญาอนุญาตของส่วนประกอบ

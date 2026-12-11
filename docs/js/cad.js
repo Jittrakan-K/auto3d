@@ -1,7 +1,7 @@
 // Builds a plan into a real B-rep solid with OpenCASCADE (replicad, WebAssembly).
 // Same behaviour as app/cad_engine.py: each feature becomes primitive steps, and every
 // step records the volume and centre of mass the SOLIDWORKS macro must reproduce.
-import { holePoints } from "./plan.js?v=202611201100";
+import { holePoints } from "./plan.js?v=202612111200";
 
 let R = null;
 export function useKernel(replicad) { R = replicad; }
@@ -235,7 +235,178 @@ function selectEdges(body, sel) {
   return picked.map(({ e }) => { const p = e.pointAt(0.5); return [p.x, p.y, p.z]; });
 }
 
-function expand(f) {
+
+// ---------- paths, sheet metal profiles, pattern transforms ----------
+const sub2 = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const add2 = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k];
+const unit2 = (a) => { const l = Math.hypot(a[0], a[1]); return [a[0] / l, a[1] / l]; };
+const leftN = (d) => [-d[1], d[0]];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const AXIS_VEC = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
+export const PLANE_OF_AXIS = { Z: 0, Y: 1, X: 2 }; // macro plane index whose normal is this axis
+
+// An open path (start, line_to / arc_to) as sketch segments.
+function pathSegs(path) {
+  const segs = [];
+  let cur = [...path.start];
+  for (const s of path.segments) {
+    if (s.line_to) { segs.push(line(cur, s.line_to)); cur = [...s.line_to]; }
+    else {
+      if (Math.abs(dist2(s.center, cur) - dist2(s.center, s.arc_to)) > 0.01) throw new Error(`arc center [${s.center}] is not equidistant from [${cur}] and [${s.arc_to}]`);
+      segs.push(arc(s.center, cur, s.arc_to, s.ccw));
+      cur = [...s.arc_to];
+    }
+  }
+  if (segs.some((g) => dist2(g.a, g.b) < 1e-9)) throw new Error("the path has a segment of zero length");
+  return segs;
+}
+
+// Closed outline of a bent sheet: the path is one face, the thickness goes to `side`,
+// each corner gets an inner bend radius r (r = 0 keeps sharp corners).
+export function sheetLoop(pts, t, r, side) {
+  const s = side === "right" ? -1 : 1;
+  const n = pts.length;
+  const d = pts.slice(1).map((p, i) => unit2(sub2(p, pts[i])));
+  const off = (p, k) => add2(p, leftN(d[k]), s * t);
+  const P = [], O = []; // segments along the path and along the offset face, both from the start
+  let pc = [...pts[0]], oc = off(pts[0], 0);
+  const lineTo = (L, from, to) => { L.push(line(from, to)); return [...to]; };
+  for (let i = 1; i < n - 1; i++) {
+    const d1 = d[i - 1], d2 = d[i];
+    const cr = d1[0] * d2[1] - d1[1] * d2[0];
+    const theta = Math.acos(Math.max(-1, Math.min(1, d1[0] * d2[0] + d1[1] * d2[1])));
+    if (Math.abs(cr) < 1e-9 && theta < 1e-6) continue; // straight on
+    if (theta > Math.PI - 1e-6) throw new Error(`the path folds back on itself at point ${i}`);
+    if (r === 0) {
+      // sharp corner: the offset face meets where the two offset lines cross
+      const a = off(pts[i], i - 1), b = off(pts[i], i);
+      const den = d1[0] * d2[1] - d1[1] * d2[0];
+      const u = ((b[0] - a[0]) * d2[1] - (b[1] - a[1]) * d2[0]) / den;
+      pc = lineTo(P, pc, pts[i]);
+      oc = lineTo(O, oc, add2(a, d1, u));
+      continue;
+    }
+    const left = cr > 0;
+    const inside = left === (s > 0); // the thickness is on the inside of this bend
+    const RP = inside ? r + t : r, RO = inside ? r : r + t;
+    const k = RP * Math.tan(theta / 2);
+    const T1 = add2(pts[i], d1, -k), T2 = add2(pts[i], d2, k);
+    if (dist2(pts[i - 1], pts[i]) < k - 1e-9 || dist2(pts[i], pts[i + 1]) < k - 1e-9) {
+      throw new Error(`bend radius ${r} is too large for the flange lengths at point ${i}`);
+    }
+    const ns = left ? leftN(d1) : [-leftN(d1)[0], -leftN(d1)[1]];
+    const C = add2(T1, ns, RP);
+    pc = lineTo(P, pc, T1); P.push(arc(C, T1, T2, left)); pc = [...T2];
+    const O1 = add2(T1, leftN(d1), s * t), O2 = add2(T2, leftN(d2), s * t);
+    oc = lineTo(O, oc, O1); O.push(arc(C, O1, O2, left)); oc = [...O2];
+    if (Math.abs(dist2(C, O1) - RO) > 1e-6) throw new Error("internal: bend radius mismatch");
+  }
+  pc = lineTo(P, pc, pts[n - 1]);
+  oc = lineTo(O, oc, off(pts[n - 1], n - 2));
+  const back = O.slice().reverse().map((g) => (g.t === "line" ? line(g.b, g.a) : arc(g.c, g.b, g.a, !g.ccw)));
+  return [...P, line(pc, oc), ...back, line(O[0].a, P[0].a)];
+}
+
+// Sketch points of a rib: the open line runs on to the edge of the part's box, and the side
+// that adds less material is taken (that is the side facing the part).
+// shortcut: the rib fills its side of the line up to the part's bounding box, which is right for
+// gussets in corners; ribs inside pockets with gaps would need a true "up to next" extension.
+function ribRegions(pts, pl, body) {
+  const [lo, hi] = body.boundingBox.bounds;
+  const corners = [];
+  for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) corners.push([x, y, z]);
+  const us = corners.map((c) => dot3(sub3(c, pl.o), pl.x)), vs = corners.map((c) => dot3(sub3(c, pl.o), pl.y));
+  const box = [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)];
+  const big = 4 * (box[2] - box[0] + box[3] - box[1]) + 100;
+  const d0 = unit2(sub2(pts[1], pts[0])), d1 = unit2(sub2(pts[pts.length - 1], pts[pts.length - 2]));
+  const a = add2(pts[0], d0, -big), b = add2(pts[pts.length - 1], d1, big);
+  const line_ = [a, ...pts, b];
+  return [1, -1].map((sg) => clipRect([...line_, add2(b, leftN(d1), sg * big), add2(a, leftN(d0), sg * big)], box));
+}
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+function clipRect(poly, [x0, y0, x1, y1]) {
+  const edges = [[(p) => p[0] >= x0, (p, q) => [x0, p[1] + ((q[1] - p[1]) * (x0 - p[0])) / (q[0] - p[0])]],
+    [(p) => p[0] <= x1, (p, q) => [x1, p[1] + ((q[1] - p[1]) * (x1 - p[0])) / (q[0] - p[0])]],
+    [(p) => p[1] >= y0, (p, q) => [p[0] + ((q[0] - p[0]) * (y0 - p[1])) / (q[1] - p[1]), y0]],
+    [(p) => p[1] <= y1, (p, q) => [p[0] + ((q[0] - p[0]) * (y1 - p[1])) / (q[1] - p[1]), y1]]];
+  let out = poly;
+  for (const [ins, cut] of edges) {
+    const src = out; out = [];
+    src.forEach((p, i) => {
+      const q = src[(i + 1) % src.length];
+      if (ins(p)) { out.push(p); if (!ins(q)) out.push(cut(p, q)); } else if (ins(q)) out.push(cut(p, q));
+    });
+  }
+  return out.filter((p, i) => dist2(p, out[(i + 1) % out.length]) > 1e-9);
+}
+
+// Pattern instances as maps of a sketch step: translate, rotate in the sketch plane, or mirror.
+function instances(f) {
+  const out = [];
+  if (f.kind === "linear") {
+    const e1 = AXIS_VEC[f.axis], e2 = f.axis2 ? AXIS_VEC[f.axis2] : [0, 0, 0];
+    for (let i = 0; i < f.count; i++) {
+      for (let j = 0; j < (f.axis2 ? f.count2 : 1); j++) {
+        if (i || j) out.push({ move: [0, 1, 2].map((k) => e1[k] * f.spacing * i + e2[k] * (f.spacing2 || 0) * j) });
+      }
+    }
+  } else if (f.kind === "circular") {
+    for (let i = 1; i < f.count; i++) out.push({ turn: (f.angle_deg * i * Math.PI) / 180, center: f.center });
+  } else out.push({ mirror: AXIS_VEC[f.axis], at: f.at });
+  return out;
+}
+
+function mapStep(s, T) {
+  const pl = PLANES[s.plane];
+  let fn, flip = false, offset = s.offset, direction = s.direction;
+  if (T.move) {
+    const du = dot3(T.move, pl.x), dv = dot3(T.move, pl.y);
+    offset += dot3(T.move, pl.n);
+    fn = (p) => [p[0] + du, p[1] + dv];
+  } else if (T.turn !== undefined) {
+    const cu = dot3(T.center, pl.x), cv = dot3(T.center, pl.y), c = Math.cos(T.turn), sn = Math.sin(T.turn);
+    fn = (p) => [cu + (p[0] - cu) * c - (p[1] - cv) * sn, cv + (p[0] - cu) * sn + (p[1] - cv) * c];
+  } else {
+    const sx = dot3(T.mirror, pl.x), sy = dot3(T.mirror, pl.y), sz = dot3(T.mirror, pl.n);
+    if (Math.abs(sz) > 0.5) {
+      offset = 2 * T.at - offset;
+      direction = { normal: "reverse", reverse: "normal" }[direction] || direction;
+      fn = (p) => [...p];
+    } else {
+      flip = true;
+      fn = Math.abs(sx) > 0.5 ? (p) => [2 * T.at * sx - p[0], p[1]] : (p) => [p[0], 2 * T.at * sy - p[1]];
+    }
+  }
+  const loops = s.loops.map((loop) => loop.map((g) => (g.t === "line" ? line(fn(g.a), fn(g.b))
+    : g.t === "circle" ? circle(fn(g.c), g.r) : arc(fn(g.c), fn(g.a), fn(g.b), flip ? !g.ccw : g.ccw))));
+  const out = { ...s, loops, offset: round(offset, 9), direction, edge_points: [] };
+  delete out.wizard;
+  return out;
+}
+
+const vbName = (text, fallback) => (text || "").replace(/[^A-Za-z0-9 _.\-]/g, "").trim() || fallback;
+
+function patternSteps(f, byId, name) {
+  const src = f.features.map((id) => byId[id]);
+  const proto = src.flatMap((g) => expand(g, byId));
+  const out = [];
+  for (const T of instances(f)) {
+    for (const s of proto) {
+      out.push({ ...mapStep(s, T), id: out.length ? `${f.id}_${out.length}` : f.id, name });
+    }
+  }
+  const native = { type: "pattern", kind: f.kind, sources: proto.map((s) => vbName(s.name, s.id)) };
+  if (f.kind === "linear") {
+    Object.assign(native, { ax1: PLANE_OF_AXIS[f.axis], n1: f.count, s1: f.spacing, ax2: f.axis2 ? PLANE_OF_AXIS[f.axis2] : -1,
+      n2: f.axis2 ? f.count2 : 1, s2: f.axis2 ? f.spacing2 : 0 });
+  } else if (f.kind === "circular") {
+    Object.assign(native, { axis: f.axis, center: f.center, n: f.count, step_deg: f.angle_deg });
+  } else Object.assign(native, { plane: PLANE_OF_AXIS[f.axis], at: f.at });
+  out[0].native = native;
+  return out;
+}
+
+function expand(f, byId = {}) {
   const name = f.name || f.id;
   const loops = () => f.sketch.flatMap(loopsOf);
   const base = { id: f.id, name, plane: f.plane || "", offset: f.offset || 0, loops: [], depth: 0, through: false,
@@ -258,6 +429,34 @@ function expand(f) {
       out.push({ ...base, id: `${f.id}_csk`, kind: "cut", name: `${name} countersink`, loops: pts.map((p) => [circle(p, f.csk_d / 2)]), depth: h, draft_deg: half });
     }
     return out;
+  }
+  if (f.type === "pattern") return patternSteps(f, byId, name);
+  if (f.type === "rib") {
+    return [{ ...base, kind: "extrude", direction: "both", depth: f.thickness, rib: f.points.map((p) => [...p]), native: { type: "rib", points: f.points } }];
+  }
+  if (f.type === "sheet_metal") {
+    const pts = [f.path.start, ...f.path.segments.map((g) => g.line_to)];
+    const loop = sheetLoop(pts, f.thickness, f.bend_radius, f.side);
+    // SOLIDWORKS needs a bend radius above zero for a Base Flange; sharp corners stay a plain extrude.
+    const native = f.bend_radius > 0 ? { type: "sheet", points: pts, t: f.thickness, r: f.bend_radius } : null;
+    return [{ ...base, kind: "extrude", loops: [loop], depth: f.width, native }];
+  }
+  if (f.type === "sweep") {
+    const step = { ...base, kind: "sweep", path: pathSegs(f.path), profile: f.profile };
+    const pl = makePlane(step.plane, step.offset);
+    const start = sweepStart(step, pl);
+    // The profile is sketched on the base plane square to the path's first segment.
+    const PP = Object.values(PLANES)[PLANE_OF_AXIS[start.axis]];
+    const uv = (q) => [dot3(q, PP.x), dot3(q, PP.y)];
+    const prof = f.profile.type === "rect"
+      ? polyline(sweepRect(step, pl).map(uv))
+      : [circle(uv(start.a), f.profile.d / 2), ...(f.profile.inner_d ? [circle(uv(start.a), f.profile.inner_d / 2)] : [])];
+    step.native = { type: "sweep", fallback: false, start: { axis: start.axis, a: start.a }, profile: prof };
+    return [step];
+  }
+  if (f.type === "loft") {
+    return [{ ...base, kind: "loft", plane: f.sections[0].plane, native: { type: "loft", fallback: false },
+      sections: f.sections.map((sec) => ({ offset: sec.offset, loops: sec.sketch.flatMap(loopsOf) })) }];
   }
   if (f.type === "fillet") return [{ ...base, kind: "fillet", size: f.radius }];
   if (f.type === "chamfer") return [{ ...base, kind: "chamfer", size: f.distance }];
@@ -385,6 +584,30 @@ function apply(step, feature, body) {
     if (!body) return tool;
     return step.is_cut ? body.cut(tool) : body.fuse(tool);
   }
+  if (step.kind === "sweep") return addTool(body, sweepTool(step, pl));
+  if (step.kind === "loft") {
+    const wires = step.sections.map((sec) => {
+      if (sec.loops.length !== 1) throw new Error("each loft section needs one closed outline");
+      return wireOf(sec.loops[0], makePlane(step.plane, sec.offset));
+    });
+    return addTool(body, R.loft(wires, { ruled: false }));
+  }
+  if (step.rib) {
+    if (!body) throw new BuildError(step.id, "a rib needs a part to stand on");
+    const before = massProps(body).volume;
+    let best = null;
+    for (const region of ribRegions(step.rib, pl, body)) {
+      if (region.length < 3) continue;
+      try {
+        const out = body.fuse(prism([polyline(region)], pl, -step.depth / 2, step.depth / 2, 0));
+        const added = massProps(out).volume - before;
+        if (added > 1e-6 && solidCount(out) === 1 && (!best || added < best.added)) best = { out, added, region };
+      } catch { /* that side does not work */ }
+    }
+    if (!best) throw new BuildError(step.id, "the rib does not meet the part; check its plane, offset and points");
+    step.loops = [polyline(best.region)];
+    return best.out;
+  }
   if (step.kind === "extrude") {
     const [z0, z1] = range(step, 0);
     const tool = prism(step.loops, pl, z0, z1, 0);
@@ -398,6 +621,42 @@ function apply(step, feature, body) {
     return body.cut(prism(step.loops, pl, z0, z1, step.draft_deg));
   }
   throw new BuildError(step.id, `unknown step kind ${step.kind}`);
+}
+
+const addTool = (body, tool) => (body ? body.fuse(tool) : tool);
+
+// Profile at the start of the path, square to its first (straight, axis-parallel) segment.
+export function sweepStart(step, pl) {
+  const g = step.path[0];
+  if (g.t !== "line") throw new Error("the sweep path must start with a straight line");
+  const a = world(pl, g.a), b = world(pl, g.b);
+  const t = unit3(sub3(b, a));
+  const axis = ["X", "Y", "Z"].find((k) => Math.abs(Math.abs(dot3(t, AXIS_VEC[k])) - 1) < 1e-9);
+  if (!axis) throw new Error("the first segment of the sweep path must run along X, Y or Z, so SOLIDWORKS can place the profile");
+  return { a, t, axis };
+}
+const unit3 = (v) => { const l = Math.hypot(...v); return v.map((c) => c / l); };
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+// Corners of a rect profile: w across the path in its plane, h along the plane's normal.
+export function sweepRect(step, pl) {
+  const { a, t } = sweepStart(step, pl);
+  const u = cross3(t, pl.n), w = step.profile.w / 2, h = step.profile.h / 2;
+  return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([p, q]) => [0, 1, 2].map((k) => a[k] + u[k] * p + pl.n[k] * q));
+}
+
+function sweepTool(step, pl) {
+  const { a, t } = sweepStart(step, pl);
+  const spine = R.assembleWire(step.path.map((g) => (g.t === "line"
+    ? R.makeLine(world(pl, g.a), world(pl, g.b))
+    : R.makeThreePointArc(world(pl, g.a), world(pl, arcPoint(g, 0.5)), world(pl, g.b)))));
+  const go = (wire) => R.genericSweep(wire, spine, { transitionMode: "right", forceProfileSpineOthogonality: true });
+  const pr = step.profile;
+  if (pr.type === "rect") {
+    const c = sweepRect(step, pl);
+    return go(R.assembleWire(c.map((p, i) => R.makeLine(p, c[(i + 1) % 4]))));
+  }
+  const solid = go(R.assembleWire([R.makeCircle(pr.d / 2, a, t)]));
+  return pr.inner_d ? solid.cut(go(R.assembleWire([R.makeCircle(pr.inner_d / 2, a, t)]))) : solid;
 }
 
 // Round holes in the finished part: full concave cylinders, one per axis
@@ -431,9 +690,15 @@ function countHoles(body) {
       const rKey = `${key}|${r.toFixed(3)}`;
       groups.set(rKey, (groups.get(rKey) || 0) + span);
     }
-    const axes = new Set();
-    for (const [k, span] of groups) if (span > 2 * Math.PI - 1e-3) axes.add(k.split("|")[0]);
-    return axes.size;
+    const axes = new Map(); // axis -> smallest full radius on it (the hole, not its counterbore)
+    for (const [k, span] of groups) {
+      if (span <= 2 * Math.PI - 1e-3) continue;
+      const [ax, r] = k.split("|");
+      axes.set(ax, Math.min(axes.get(ax) ?? Infinity, Number(r)));
+    }
+    const sizes = new Map();
+    for (const r of axes.values()) { const d = round(2 * r, 2); sizes.set(d, (sizes.get(d) || 0) + 1); }
+    return { count: axes.size, sizes: [...sizes].sort((p, q) => p[0] - q[0]).map(([d, count]) => ({ d, count })) };
   } catch (e) { console.warn("hole count", e); return null; }
 }
 
@@ -450,15 +715,15 @@ function holeName(names, n) {
   const same = names.every((x) => x.replace(/\s*\d+$/, "").trim() === base);
   return `${same ? base : names[0]} x${n}`;
 }
-export function mergeHoles(features) {
+export function mergeHoles(features, keep = new Set()) {
   const out = [];
   for (const f of features) {
-    if (f.type === "hole") {
+    if (f.type === "hole" && !keep.has(f.id)) {
       const key = holeKey(f);
       let target = null;
       for (let i = out.length - 1; i >= 0; i--) {
         const g = out[i];
-        if (g.type === "hole" && holeKey(g) === key) { target = g; break; }
+        if (g.type === "hole" && !keep.has(g.id) && holeKey(g) === key) { target = g; break; }
         if (g.type !== "hole" && g.type !== "cut") break; // material added in between: keep apart
       }
       if (target) {
@@ -479,9 +744,11 @@ export function build(plan) {
   let body = null;
   const steps = [];
   const warnings = [];
-  for (const feature of mergeHoles(plan.features)) {
+  const byId = Object.fromEntries(plan.features.map((f) => [f.id, f]));
+  const keep = new Set(plan.features.flatMap((f) => (f.type === "pattern" ? f.features : [])));
+  for (const feature of mergeHoles(plan.features, keep)) {
     let expanded;
-    try { expanded = expand(feature); } catch (e) { throw new BuildError(feature.id, e.message); }
+    try { expanded = expand(feature, byId); } catch (e) { throw new BuildError(feature.id, e.message); }
     for (const step of expanded) {
       const before = body ? massProps(body).volume : 0;
       if ((step.kind === "fillet" || step.kind === "chamfer") && body) {
@@ -538,6 +805,7 @@ export function build(plan) {
   }
   const b = bounds(body);
   const { volume } = massProps(body);
+  const holeInfo = countHoles(body);
   return {
     shape: body,
     steps,
@@ -546,7 +814,8 @@ export function build(plan) {
     size: [round(b[3] - b[0], 3), round(b[4] - b[1], 3), round(b[5] - b[2], 3)],
     mass_g: round((volume * plan.density_g_cm3) / 1000, 2),
     faces: body.faces.length,
-    holes: countHoles(body),
+    holes: holeInfo?.count ?? null,
+    hole_sizes: holeInfo?.sizes ?? null,
     warnings,
   };
 }
