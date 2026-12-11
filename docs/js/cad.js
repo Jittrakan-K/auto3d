@@ -1,7 +1,7 @@
 // Builds a plan into a real B-rep solid with OpenCASCADE (replicad, WebAssembly).
 // Same behaviour as app/cad_engine.py: each feature becomes primitive steps, and every
 // step records the volume and centre of mass the SOLIDWORKS macro must reproduce.
-import { holePoints } from "./plan.js?v=202612111200";
+import { holePoints } from "./plan.js?v=202612111400";
 
 let R = null;
 export function useKernel(replicad) { R = replicad; }
@@ -739,11 +739,51 @@ export function mergeHoles(features, keep = new Set()) {
   return out;
 }
 
+// Every round hole goes to SOLIDWORKS as Hole Wizard: a cut made only of circles that goes
+// through (or is at least half its diameter deep) becomes hole features, and a pattern or
+// mirror of holes becomes more positions of those holes (joined with them by mergeHoles).
+export function holesFirst(features) {
+  const byId = Object.fromEntries(features.map((f) => [f.id, f]));
+  const out = [];
+  for (const f of features) {
+    // shortcut: shallow round cuts (depth < d/2) stay cuts as pockets/spot faces, since Hole Wizard adds a drill point
+    const round = f.type === "cut" && f.direction !== "both" && f.sketch.every((e) => e.type === "circle")
+      && (f.through || f.sketch.every((e) => f.depth >= e.d / 2));
+    if (round) {
+      const sizes = [...new Set(f.sketch.map((e) => e.d))];
+      sizes.forEach((d, k) => out.push({ id: k ? `${f.id}_d${k}` : f.id, type: "hole", name: f.name, plane: f.plane, offset: f.offset || 0,
+        direction: f.direction, points: f.sketch.filter((e) => e.d === d).map((e) => [e.cx, e.cy]), diameter: d,
+        ...(f.through ? { through: true, end: "up_to_next" } : { depth: f.depth }), from_cut: f.id }));
+      continue;
+    }
+    if (f.type === "pattern") {
+      const holes = f.features.filter((id) => byId[id]?.type === "hole" || out.some((g) => g.from_cut === id));
+      const sources = out.filter((g) => g.type === "hole" && (holes.includes(g.id) || holes.includes(g.from_cut)));
+      let n = 0;
+      for (const h of sources) {
+        const pts = holePoints(h);
+        for (const T of instances(f)) {
+          const m = mapStep({ plane: h.plane, offset: h.offset || 0, direction: h.direction || "normal", loops: pts.map((p) => [circle(p, 1)]) }, T);
+          const g = { ...h, id: `${f.id}_h${n++}`, name: f.name || h.name, offset: m.offset, direction: m.direction, points: m.loops.map((l) => l[0].c) };
+          delete g.bolt_circle; delete g.grid; delete g.from_cut;
+          out.push(g);
+        }
+      }
+      const rest = f.features.filter((id) => !holes.includes(id));
+      if (rest.length) out.push({ ...f, features: rest });
+      continue;
+    }
+    out.push(f);
+  }
+  return out;
+}
+
 export function build(plan) {
   if (!R) throw new Error("CAD kernel is not loaded");
   let body = null;
   const steps = [];
   const warnings = [];
+  plan = { ...plan, features: holesFirst(plan.features) };
   const byId = Object.fromEntries(plan.features.map((f) => [f.id, f]));
   const keep = new Set(plan.features.flatMap((f) => (f.type === "pattern" ? f.features : [])));
   for (const feature of mergeHoles(plan.features, keep)) {

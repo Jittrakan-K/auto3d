@@ -416,9 +416,10 @@ Function HoleWiz(label As String, gtype As Long, fastener As Long, size As Strin
                  expV As Double, ex As Double, ey As Double, ez As Double) As Boolean
     ' Hole Wizard, standard JIS (9). Each hole is picked on the face where it starts.
     ' Through holes try Up To Next (2), then Through All (1); the end condition is read back.
-    Dim v As Variant, p As Variant, q As Variant, k As Long, tries As Long, endT As Long, f As Object
+    Dim v As Variant, p As Variant, q As Variant, k As Long, tries As Long, endT As Long, f As Object, v0 As Double
     Dim a(11) As Double
     HoleWiz = False
+    v0 = VolNow()
     v = Split(vals, ",")
     For k = 0 To 11
         a(k) = Val(v(k))
@@ -430,7 +431,7 @@ Function HoleWiz(label As String, gtype As Long, fastener As Long, size As Strin
             If tries = 1 Then endT = IIf(firstEnd = 2, 1, 2)
             If gtype = 4 Then a(7) = IIf(endT = 1, 1, 2)
         Else
-            If tries = 1 Then Exit Function
+            If tries = 1 Then Exit For
             endT = 0
         End If
         ' Hole Wizard takes one position from the selection; the others are added to its sketch.
@@ -446,7 +447,7 @@ Function HoleWiz(label As String, gtype As Long, fastener As Long, size As Strin
         If Not f Is Nothing Then
             If UBound(p) > 0 Then AddHolePoints f, p
             Part.EditRebuild3
-            If MatchesLoose(expV, ex, ey, ez) And (Not thru Or EndIs(f, endT)) Then
+            If (MatchesLoose(expV, ex, ey, ez) Or HoleRemoved(v0, expV, ex, ey, ez)) And (Not thru Or EndIs(f, endT)) Then
                 ' Standard drill points and sizes change the volume a little; later checks allow for it.
                 VolAdj = VolNow() - expV
                 On Error Resume Next
@@ -466,6 +467,29 @@ Function HoleWiz(label As String, gtype As Long, fastener As Long, size As Strin
         End If
     Next tries
     Part.ClearSelection2 True
+    Problems = Problems & label & " (Hole Wizard refused it, made as a sketch cut; see AUTO3D_log.txt)" & vbCrLf
+    LogLine "  " & label & ": Hole Wizard refused, volume " & VolumeNow()
+End Function
+
+Function HoleRemoved(v0 As Double, expV As Double, ex As Double, ey As Double, ez As Double) As Boolean
+    ' On small parts, standard drill sizes and drill points move the whole-part volume by more than
+    ' 0.5 %, so also accept holes that took out 70 % to 140 % of the planned material,
+    ' with the centre of mass within 1 mm. A missing position takes out too little and fails.
+    Dim want As Double, got As Double, mp As Object, c As Variant, dx As Double, dy As Double, dz As Double
+    HoleRemoved = False
+    want = v0 - VolAdj - expV
+    got = v0 - VolNow()
+    If want <= 0 Or got < 0.7 * want Or got > 1.4 * want Then Exit Function
+    On Error Resume Next
+    Set mp = Part.Extension.CreateMassProperty
+    c = mp.CenterOfMass
+    If Err.Number <> 0 Or Not IsArray(c) Then
+        Err.Clear
+        Exit Function
+    End If
+    On Error GoTo 0
+    dx = c(0) * 1000 - ex: dy = c(1) * 1000 - ey: dz = c(2) * 1000 - ez
+    HoleRemoved = (dx * dx + dy * dy + dz * dz <= 1)
 End Function
 
 Function EndIs(f As Object, endT As Long) As Boolean

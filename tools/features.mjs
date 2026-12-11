@@ -58,6 +58,20 @@ for (const [label, features, vol, holes] of cases) {
   if (!ok) bad++;
   console.log(ok ? "ok  " : "FAIL", label, "volume", r.volume_mm3, "expected", +vol.toFixed(3), "holes", r.holes, t.mismatch.join("; "));
 }
+// Every round hole is made by Hole Wizard: patterns of holes and through cuts of circles included.
+for (const [label, features, nHoles] of [
+  ["pattern of holes", [plate(100, 50, 10), hole("F2", [[10, -10]], 5, 10),
+    { id: "F3", type: "pattern", name: "Hole pattern", kind: "linear", features: ["F2"], axis: "X", count: 4, spacing: 20 },
+    { id: "F4", type: "pattern", name: "Mirror holes", kind: "mirror", features: ["F2"], axis: "Z", at: 25 }], 5],
+  ["through cut of circles", [plate(100, 50, 10), { id: "F2", type: "cut", name: "Holes", plane: "Top", offset: 10, direction: "reverse", through: true,
+    sketch: [{ type: "circle", cx: 20, cy: -20, d: 6 }, { type: "circle", cx: 50, cy: -20, d: 6 }, { type: "circle", cx: 80, cy: -20, d: 8 }] }], 3],
+]) {
+  const t = A.tryBuild({ name: "T", features });
+  const cuts = t.result?.steps.filter((s) => s.kind === "cut") || [];
+  const ok = !t.error && cuts.length && cuts.every((s) => s.wizard) && t.result.holes === nHoles;
+  if (!ok) bad++;
+  console.log(ok ? "ok  " : "FAIL", label, "->", t.error || cuts.map((s) => `${s.name}${s.wizard ? " (Hole Wizard)" : " (sketch)"}`).join(", "), "holes", t.result?.holes);
+}
 // The drawing check: hole sizes read off the drawing are compared with the part.
 {
   const raw = { name: "T", features: [plate(100, 50, 10), hole("F2", [[10, -10], [30, -10]], 5, 10)], check: { size: [100, 10, 50], holes: 2, hole_sizes: [{ d: 5, count: 1 }, { d: 6, count: 1 }] } };
