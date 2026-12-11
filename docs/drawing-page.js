@@ -1,5 +1,6 @@
-import { makeDrawing, projectAll, fmtScale, fmtLen } from "./js/drawing.js?v=202612111830";
-import { toSVG, toDXF, toPDF } from "./js/export2d.js?v=202612111830";
+import { makeDrawing, projectAll, fmtScale, fmtLen } from "./js/drawing.js?v=202612111930";
+import { toSVG, toDXF, toPDF } from "./js/export2d.js?v=202612111930";
+import { useDrawingHelpers, drawingMacro } from "./js/macro.js?v=202612111930";
 
 const $ = (id) => document.getElementById(id);
 const state = { K: null, shape: null, views: null, name: "", drawing: null };
@@ -17,7 +18,7 @@ function download(blob, name) {
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 async function loadKernel() {
-  const K = await import("./vendor/kernel/cad-kernel.js?v=202612111830");
+  const K = await import("./vendor/kernel/cad-kernel.js?v=202612111930");
   const wasm = new URL("vendor/kernel/replicad_single.wasm", document.baseURI).href;
   K.setOC(await K.opencascade({ locateFile: () => wasm }));
   state.K = K;
@@ -130,3 +131,12 @@ function handoff() {
     }
   }
 })();
+
+$("dw-sw-macro").onclick = async () => {
+  try {
+    const r = await fetch("assets/macro-drawing.bas?v=202612111930");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    useDrawingHelpers(await r.text());
+    download(new Blob([drawingMacro()], { type: "text/plain" }), "AUTO3D_DRAWING.swb");
+  } catch (e) { fail(`Could not load the drawing macro: ${e.message}`); }
+};

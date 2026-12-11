@@ -191,13 +191,14 @@ End Sub
 
 const crlf = (text) => text.split(/\r\n|\n|\r/).filter((_, i, a) => !(i === a.length - 1 && _ === "")).join("\r\n") + "\r\n";
 
-// Stand-alone macro: makes the drawing of the part open in SOLIDWORKS (any part, also one from
-// a supplier). Run it with no part open to choose the template and the name again.
+// Stand-alone macro: makes the drawing of the part open in SOLIDWORKS, or of a STEP / SLDPRT
+// file it asks for (any part, also one from a supplier).
 export function drawingMacro() {
-  return crlf(`' AUTO3D drawing macro for SOLIDWORKS 2018 (build 2026-12-11d)
-' Open a part, then Tools > Macro > Run and choose this .swb file (or paste it into a .swp on a toolbar button).
-' It saves <part>.SLDDRW next to the part with front, top, right and isometric views,
-' the part's dimensions, hole callouts, centre marks and the title block filled in.
+  return crlf(`' AUTO3D drawing macro for SOLIDWORKS 2018 (build 2026-12-11e)
+' Makes a 2D drawing (.SLDDRW) of a STEP or SOLIDWORKS part, with your company template.
+' Tools > Macro > Run and choose this .swb file (or paste it into a .swp on a toolbar button).
+' With a part open it draws that part; otherwise it asks for a .SLDPRT, .STEP or .STP file.
+' The drawing is saved next to the part.
 Option Explicit
 Dim swApp As Object
 
@@ -205,14 +206,15 @@ Sub main()
     Dim mdl As Object, nm As String
     Set swApp = Application.SldWorks
     Set mdl = swApp.ActiveDoc
-    If mdl Is Nothing Then
-        DrwTemplate True
-        DrwName True
-        MsgBox "Saved. Open a part and run this macro again to make its drawing."
-        Exit Sub
+    If Not mdl Is Nothing Then
+        If mdl.GetType <> 1 Then Set mdl = Nothing
     End If
-    If mdl.GetType <> 1 Then
-        MsgBox "Open a part (.SLDPRT) first. Drawings of assemblies are not made by this macro."
+    If mdl Is Nothing Then Set mdl = OpenForDrawing()
+    If mdl Is Nothing Then
+        If MsgBox("Change the drawing template or the name for DSGN./DRW.?", vbYesNo, "AUTO3D drawing") = vbYes Then
+            DrwTemplate True
+            DrwName True
+        End If
         Exit Sub
     End If
     nm = Mid(mdl.GetPathName, InStrRev(mdl.GetPathName, "\\") + 1)

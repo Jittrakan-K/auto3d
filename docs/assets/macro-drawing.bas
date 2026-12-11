@@ -1,7 +1,9 @@
 ' ---------- 2D drawing (.SLDDRW) from the part ----------
-' Front, top and right views (hidden lines shown), an isometric view, the model's dimensions,
-' Hole Wizard callouts, centre marks and centre lines, and the title block filled from the
-' part's custom properties. The drawing template is chosen once on this PC and remembered.
+' Laid out like a shop drawing: the main view looks at the largest face and carries ordinate
+' dimensions (edges and hole centres from one corner), hole callouts grouped by size
+' ("4x dia 4.2 THRU, M5x0.8 - 6H THRU"), a side view with the thickness, a top view for
+' parts that are not plates, a shaded isometric, centre marks, and the title block filled
+' from custom properties. The drawing template is chosen once on this PC and remembered.
 Function DrwHas(p As String) As Boolean
     DrwHas = False
     If p = "" Then Exit Function
@@ -46,6 +48,11 @@ Sub DrwProp(cpm As Object, nm As String, v As String)
     On Error GoTo 0
 End Sub
 
+Function DrwDate() As String
+    ' 24-NOV-2026, with English month names whatever the Windows language is.
+    DrwDate = Format(Day(Date), "00") & "-" & Split("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC")(Month(Date) - 1) & "-" & Year(Date)
+End Function
+
 Sub DrwProps(mdl As Object, title As String)
     ' Names the sheet format reads with $PRPSHEET; other templates ignore the ones they do not use.
     Dim cpm As Object, mat As String, db As String, who As String
@@ -62,14 +69,14 @@ Sub DrwProps(mdl As Object, title As String)
     DrwProp cpm, "DSGN.", who
     DrwProp cpm, "DRW.", who
     DrwProp cpm, "DrawnBy", who
-    DrwProp cpm, "date", Format(Date, "dd-mmm-yyyy")
-    DrwProp cpm, "DrawnDate", Format(Date, "dd-mmm-yyyy")
+    DrwProp cpm, "date", DrwDate()
+    DrwProp cpm, "DrawnDate", DrwDate()
 End Sub
 
 Function DrwStd(s As Double) As Double
-    ' Largest standard scale (JIS Z 8314 / ISO 5455) that is not bigger than s.
+    ' Largest usual drawing scale (JIS Z 8314, with 1:3 and 1:4) that is not bigger than s.
     Dim k As Variant
-    For Each k In Array(10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01)
+    For Each k In Array(10, 5, 2, 1, 0.5, 1 / 3, 0.25, 0.2, 0.1, 0.05, 0.02, 0.01)
         If k <= s * 1.0001 Then
             DrwStd = k
             Exit Function
@@ -81,20 +88,21 @@ End Function
 Function DrwIsoFit(w As Double, h As Double, X As Double, Y As Double, Z As Double) As Double
     ' Scale at which the isometric view of an X x Y x Z box fits in w x h (with room to spare).
     Dim a As Double, b As Double
+    If w <= 0 Or h <= 0 Then Exit Function
     a = w / (0.7071 * (X + Z))
     b = h / (0.8165 * Y + 0.4082 * (X + Z))
     If b < a Then a = b
     DrwIsoFit = a * 0.85
 End Function
 
-Function DrwFreeName(base As String) As String
-    ' Never overwrite a drawing that is already there: Part.SLDDRW, Part_2.SLDDRW, ...
+Function DrwFreeName(base As String, ext As String) As String
+    ' Never overwrite a file that is already there: Part.SLDDRW, Part_2.SLDDRW, ...
     Dim k As Long
-    DrwFreeName = base & ".SLDDRW"
+    DrwFreeName = base & ext
     k = 1
     Do While DrwHas(DrwFreeName)
         k = k + 1
-        DrwFreeName = base & "_" & k & ".SLDDRW"
+        DrwFreeName = base & "_" & k & ext
     Loop
 End Function
 
@@ -111,30 +119,79 @@ Function DrwDims(v As Object) As Long
     On Error GoTo 0
 End Function
 
-Sub DrwTidy(drw As Object, v As Object)
-    ' Auto Arrange the dimensions of one view so they do not sit on top of each other.
-    Dim dd As Variant, k As Long, n As Long
+Sub DrwAutoDim(drw As Object, v As Object, scheme As Long, hPlace As Long, vPlace As Long)
+    ' SOLIDWORKS Auto Dimension on one view: 2 = ordinate (edges and hole centres), 1 = baseline.
     If v Is Nothing Then Exit Sub
     On Error Resume Next
-    dd = v.GetDisplayDimensions
-    If Not IsArray(dd) Then Exit Sub
-    drw.ClearSelection2 True
-    For k = 0 To UBound(dd)
-        If dd(k).GetAnnotation.Select3(True, Nothing) Then n = n + 1
-    Next k
-    If n > 0 Then drw.Extension.AlignDimensions 0, 0.006
+    drw.ActivateView v.Name
+    DrwPick drw, v
+    drw.AutoDimension 1, scheme, hPlace, scheme, vPlace
     drw.ClearSelection2 True
     On Error GoTo 0
 End Sub
 
+Function DrwCallouts(drw As Object, v As Object, done As String) As String
+    ' One hole callout per hole size seen end-on in this view, with "4x" when SOLIDWORKS
+    ' does not count them itself (holes that are not Hole Wizard holes, e.g. from a STEP file).
+    ' Texts go in a column right of the view. Returns the keys done so far.
+    Dim ents As Variant, e As Variant, c As Object, cp As Variant, j As Long, n As Long
+    Dim keys() As String, cnt() As Long, edg() As Object, key As String
+    Dim ol As Variant, dd As Object, txt As String
+    DrwCallouts = done
+    If v Is Nothing Then Exit Function
+    On Error Resume Next
+    ents = v.GetVisibleEntities2(Nothing, 1)
+    If Not IsArray(ents) Then Exit Function
+    For Each e In ents
+        Set c = Nothing
+        Set c = e.GetCurve
+        If Not c Is Nothing Then
+            If c.IsCircle And e.GetStartVertex Is Nothing Then
+                cp = c.CircleParams
+                key = Format(cp(6) * 2000, "0.00") & "|" & Format(Abs(cp(3)), "0.0") & Format(Abs(cp(4)), "0.0") & Format(Abs(cp(5)), "0.0")
+                If InStr(done, "#" & key & "#") = 0 Then
+                    For j = 0 To n - 1
+                        If keys(j) = key Then Exit For
+                    Next j
+                    If j = n Then
+                        ReDim Preserve keys(n): ReDim Preserve cnt(n): ReDim Preserve edg(n)
+                        keys(n) = key: Set edg(n) = e
+                        n = n + 1
+                    End If
+                    cnt(j) = cnt(j) + 1
+                End If
+            End If
+        End If
+    Next e
+    If n = 0 Then Exit Function
+    ol = v.GetOutline
+    For j = 0 To n - 1
+        drw.ClearSelection2 True
+        drw.ActivateView v.Name
+        If edg(j).Select4(False, Nothing) Then
+            Set dd = drw.AddHoleCallout2(ol(2) + 0.006, ol(3) - 0.004 - j * 0.011, 0)
+            If Not dd Is Nothing Then
+                txt = dd.GetText(0) & dd.GetText(1) & dd.GetText(3)
+                If cnt(j) > 1 And InStr(txt, "NUM_INST") = 0 And Not (txt Like "*#x*" Or txt Like "*# x*") Then
+                    dd.SetText 1, cnt(j) & "x " & dd.GetText(1)
+                End If
+            End If
+        End If
+        DrwCallouts = DrwCallouts & "#" & keys(j) & "#"
+    Next j
+    drw.ClearSelection2 True
+    On Error GoTo 0
+End Function
+
 Function MakeDrawing(mdl As Object, title As String) As String
     ' Makes and saves the drawing next to the part; returns a line for the closing message.
-    Dim drw As Object, sh As Object, vF As Object, vT As Object, vR As Object, vI As Object
+    Dim drw As Object, sh As Object, vM As Object, vT As Object, vR As Object, vI As Object
     Dim path As String, tpl As String, fmt As String, outPath As String, p As Variant, box As Variant
-    Dim X As Double, Y As Double, Z As Double, W As Double, H As Double, g As Double
-    Dim x0 As Double, x1 As Double, y0 As Double, y1 As Double, s As Double, si As Double, a As Double
+    Dim X As Double, Y As Double, Z As Double, A As Double, B As Double, T As Double, W As Double, H As Double
+    Dim x0 As Double, x1 As Double, y0 As Double, y1 As Double, s As Double, si As Double, q As Double
+    Dim gL As Double, gT As Double, gM As Double, gB As Double, plate As Boolean, mainView As String
     Dim fx As Double, fy As Double, rx As Double, ty As Double, cx As Double, cy As Double, slack As Double
-    Dim e As Long, wn As Long, n As Long
+    Dim e As Long, wn As Long, done As String
 
     path = mdl.GetPathName
     If path = "" Then
@@ -148,10 +205,17 @@ Function MakeDrawing(mdl As Object, title As String) As String
         MakeDrawing = "Drawing: the part has no solid body."
         Exit Function
     End If
-    X = Abs(box(3) - box(0)): Y = Abs(box(4) - box(1)): Z = Abs(box(5) - box(2))
-    If X < 0.0001 Then X = 0.0001
-    If Y < 0.0001 Then Y = 0.0001
-    If Z < 0.0001 Then Z = 0.0001
+    X = Abs(box(3) - box(0)) + 0.000001: Y = Abs(box(4) - box(1)) + 0.000001: Z = Abs(box(5) - box(2)) + 0.000001
+    ' The main view looks along the thinnest size, so it shows the largest face (a plate face-on).
+    If Z <= X And Z <= Y Then
+        mainView = "*Front": A = X: B = Y: T = Z
+    ElseIf Y <= X Then
+        mainView = "*Top": A = X: B = Z: T = Y
+    Else
+        mainView = "*Right": A = Z: B = Y: T = X
+    End If
+    q = A: If B < q Then q = B
+    plate = (T < 0.4 * q)
 
     tpl = DrwTemplate(False)
     If LCase(Right(tpl, 7)) = ".slddrt" Then
@@ -185,11 +249,16 @@ Function MakeDrawing(mdl As Object, title As String) As String
     End If
 
     ' Free area: above the title block strip at the bottom, below the logo row at the top.
-    g = 0.02
+    ' Room is left for the ordinate dimensions (left and above) and the callouts (right).
     x0 = 0.012: x1 = W - 0.012: y0 = 0.064: y1 = H - 0.022
-    s = (x1 - x0 - 3 * g) / (X + Z)
-    a = (y1 - y0 - 2.5 * g) / (Y + Z)
-    If a < s Then s = a
+    gL = 0.024: gT = 0.024: gM = 0.05: gB = 0.01
+    s = (x1 - x0 - gL - gM - 0.012) / (A + T)
+    If plate Then
+        q = (y1 - y0 - gT - gB) / B
+    Else
+        q = (y1 - y0 - 2 * gT - gB) / (B + T)
+    End If
+    If q < s Then s = q
     If s <= 0 Then s = 0.01
     s = DrwStd(s)
     On Error Resume Next
@@ -200,85 +269,105 @@ Function MakeDrawing(mdl As Object, title As String) As String
     End If
     On Error GoTo 0
 
-    slack = (y1 - y0) - (s * (Y + Z) + 2.5 * g)
+    If plate Then
+        slack = (y1 - y0) - (s * B + gT + gB)
+    Else
+        slack = (y1 - y0) - (s * (B + T) + 2 * gT + gB)
+    End If
     If slack < 0 Then slack = 0
-    fx = x0 + g + s * X / 2
-    fy = y0 + g + slack / 2 + s * Y / 2
-    rx = fx + s * X / 2 + g + s * Z / 2
-    ty = fy + s * Y / 2 + g + s * Z / 2
+    fx = x0 + gL + s * A / 2
+    fy = y0 + gB + slack / 2 + s * B / 2
+    rx = fx + s * A / 2 + gM + s * T / 2
+    ty = fy + s * B / 2 + gT + s * T / 2
 
-    Set vF = drw.CreateDrawViewFromModelView3(path, "*Front", fx, fy, 0)
-    If vF Is Nothing Then
-        MakeDrawing = "Drawing: SOLIDWORKS could not place the front view of " & path
+    Set vM = drw.CreateDrawViewFromModelView3(path, mainView, fx, fy, 0)
+    If vM Is Nothing Then
+        MakeDrawing = "Drawing: SOLIDWORKS could not place the main view of " & path
         Exit Function
     End If
     On Error Resume Next
-    vF.UseSheetScale = True
-    vF.SetDisplayMode3 False, 1, False, True
+    vM.UseSheetScale = True
+    vM.SetDisplayMode3 False, 2, False, True
     On Error GoTo 0
-    DrwPick drw, vF
-    Set vT = drw.CreateUnfoldedViewAt3(fx, ty, 0, False)
-    DrwPick drw, vF
+    DrwPick drw, vM
     Set vR = drw.CreateUnfoldedViewAt3(rx, fy, 0, False)
+    If Not plate Then
+        DrwPick drw, vM
+        Set vT = drw.CreateUnfoldedViewAt3(fx, ty, 0, False)
+    End If
     drw.ClearSelection2 True
 
-    ' Isometric in the larger free corner: above the right view, or right of it.
-    cx = x1 - (fx + s * X / 2 + g * 0.5)
-    cy = y1 - (fy + s * Y / 2 + g * 0.5)
+    ' Shaded isometric in the larger free corner: above the views, or right of the side view.
+    cx = x1 - (fx + s * A / 2 + gM * 0.5)
+    cy = y1 - (fy + s * B / 2 + gT)
+    If Not plate Then cy = y1 - (ty + s * T / 2 + gT * 0.5)
     si = DrwIsoFit(cx, cy, X, Y, Z)
-    a = DrwIsoFit(x1 - (rx + s * Z / 2 + g), y1 - y0, X, Y, Z)
-    If a > si Then
-        si = a
-        cx = (rx + s * Z / 2 + g + x1) / 2
+    q = DrwIsoFit(x1 - (rx + s * T / 2 + 0.012), y1 - y0, X, Y, Z)
+    If q > si Then
+        si = q
+        cx = (rx + s * T / 2 + 0.012 + x1) / 2
         cy = (y0 + y1) / 2
     Else
-        cx = (fx + s * X / 2 + g * 0.5 + x1) / 2
-        cy = (fy + s * Y / 2 + g * 0.5 + y1) / 2
+        cx = (fx + s * A / 2 + gM * 0.5 + x1) / 2
+        cy = (y1 - cy + y1) / 2
     End If
     If si > s Then si = s
-    a = DrwStd(si)
-    If a >= si * 0.5 Then si = a
+    If si <= 0 Then si = s / 2
+    q = DrwStd(si)
+    If q >= si * 0.5 Then si = q
     Set vI = drw.CreateDrawViewFromModelView3(path, "*Isometric", cx, cy, 0)
     If Not vI Is Nothing Then
         On Error Resume Next
         vI.UseSheetScale = False
         vI.ScaleDecimal = si
-        vI.SetDisplayMode3 False, 2, False, True
+        vI.SetDisplayMode3 False, 7, False, True
         On Error GoTo 0
     End If
 
-    ' The part's own dimensions (sketch and feature), Hole Wizard callouts and cosmetic threads.
-    drw.ClearSelection2 True
-    On Error Resume Next
-    drw.InsertModelAnnotations3 0, 32768 + 1048576 + 131072 + 1, True, False, False, False
-    On Error GoTo 0
-    n = DrwDims(vF) + DrwDims(vT) + DrwDims(vR)
-    If n = 0 Then
-        ' A part without sketch dimensions (an imported STEP): dimension the outline instead.
-        On Error Resume Next
-        drw.ActivateView vF.Name
-        DrwPick drw, vF
-        drw.AutoDimension 1, 1, -1, 1, -1
-        If Not vR Is Nothing Then
-            drw.ActivateView vR.Name
-            DrwPick drw, vR
-            drw.AutoDimension 1, 1, -1, 1, 1
-        End If
-        On Error GoTo 0
-        n = DrwDims(vF) + DrwDims(vT) + DrwDims(vR)
-    End If
-    DrwTidy drw, vF
-    DrwTidy drw, vT
-    DrwTidy drw, vR
+    ' Ordinate dimensions on the main view (above and left), baseline on the side and top views,
+    ' then the hole callouts, main view first.
+    DrwAutoDim drw, vM, 2, 1, -1
+    DrwAutoDim drw, vR, 1, 1, 1
+    DrwAutoDim drw, vT, 1, 1, 1
+    done = DrwCallouts(drw, vM, "")
+    done = DrwCallouts(drw, vR, done)
+    done = DrwCallouts(drw, vT, done)
 
     drw.ClearSelection2 True
     drw.ForceRebuild3 False
     drw.ViewZoomtofit2
-    outPath = DrwFreeName(Left(path, InStrRev(path, ".") - 1))
+    outPath = DrwFreeName(Left(path, InStrRev(path, ".") - 1), ".SLDDRW")
     e = drw.SaveAs3(outPath, 0, 1)
     If e <> 0 Then
         MakeDrawing = "Drawing made but not saved (error " & e & "). Save it from SOLIDWORKS."
     Else
-        MakeDrawing = "Drawing (scale " & IIf(s >= 1, s & ":1", "1:" & CLng(1 / s)) & ", " & n & " dimensions): " & outPath
+        MakeDrawing = "Drawing (scale " & IIf(s >= 1, s & ":1", "1:" & CLng(1 / s)) & ", " & _
+            (DrwDims(vM) + DrwDims(vR) + DrwDims(vT)) & " dimensions): " & outPath
     End If
+End Function
+
+Function OpenForDrawing() As Object
+    ' Asks for a STEP or SOLIDWORKS part and opens it. A STEP file is saved as .SLDPRT beside
+    ' it first, because a drawing has to point at a SOLIDWORKS part.
+    Dim f As String, cfg As String, disp As String, mdl As Object, e As Long, wn As Long, tgt As String
+    Set OpenForDrawing = Nothing
+    f = swApp.GetOpenFileName("AUTO3D: choose the part to make a drawing of", "", _
+        "Parts (*.sldprt;*.step;*.stp)|*.sldprt;*.step;*.stp|", 0, cfg, disp)
+    If f = "" Then Exit Function
+    If LCase(Right(f, 7)) = ".sldprt" Then
+        Set mdl = swApp.OpenDoc6(f, 1, 1, "", e, wn)
+    Else
+        Set mdl = swApp.LoadFile4(f, "r", Nothing, e)
+        If Not mdl Is Nothing Then
+            If mdl.GetType = 1 Then
+                tgt = DrwFreeName(Left(f, InStrRev(f, ".") - 1), ".SLDPRT")
+                If mdl.SaveAs3(tgt, 0, 1) <> 0 Then
+                    MsgBox "The STEP file opened but could not be saved as " & tgt
+                    Set mdl = Nothing
+                End If
+            End If
+        End If
+    End If
+    If mdl Is Nothing Then MsgBox "SOLIDWORKS could not open " & f & " (error " & e & ")"
+    Set OpenForDrawing = mdl
 End Function
