@@ -72,6 +72,13 @@ for (const [label, features, nHoles] of [
   if (!ok) bad++;
   console.log(ok ? "ok  " : "FAIL", label, "->", t.error || cuts.map((s) => `${s.name}${s.wizard ? " (Hole Wizard)" : " (sketch)"}`).join(", "), "holes", t.result?.holes);
 }
+// JIS thread sizes as SOLIDWORKS names them: whole pitches keep ".0".
+for (const [thread, want] of [["M6", "M6x1.0"], ["M6x1", "M6x1.0"], ["M6x1.0", "M6x1.0"], ["M16", "M16x2.0"], ["M8", "M8x1.25"], ["M4x0.7", "M4x0.7"]]) {
+  const t = A.tryBuild({ name: "T", features: [plate(40, 40, 20), { ...hole("F2", [[20, -20]], 3, 20), thread }] });
+  const got = t.result?.steps.find((s) => s.wizard)?.wizard.size;
+  if (got !== want) bad++;
+  console.log(got === want ? "ok  " : "FAIL", "thread", thread, "->", got || t.error);
+}
 // The drawing check: hole sizes read off the drawing are compared with the part.
 {
   const raw = { name: "T", features: [plate(100, 50, 10), hole("F2", [[10, -10], [30, -10]], 5, 10)], check: { size: [100, 10, 50], holes: 2, hole_sizes: [{ d: 5, count: 1 }, { d: 6, count: 1 }] } };
