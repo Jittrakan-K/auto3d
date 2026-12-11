@@ -194,7 +194,7 @@ const crlf = (text) => text.split(/\r\n|\n|\r/).filter((_, i, a) => !(i === a.le
 // Stand-alone macro: makes the drawing of the part open in SOLIDWORKS, or of a STEP / SLDPRT
 // file it asks for (any part, also one from a supplier).
 export function drawingMacro() {
-  return crlf(`' AUTO3D drawing macro for SOLIDWORKS 2018 (build 2026-12-11f)
+  return crlf(`' AUTO3D drawing macro for SOLIDWORKS 2018 (build 2026-12-11g)
 ' Makes a 2D drawing (.SLDDRW) of a STEP or SOLIDWORKS part, with your company template.
 ' Tools > Macro > Run and choose this .swb file (or paste it into a .swp on a toolbar button).
 ' With a part open it draws that part; otherwise it asks for a .SLDPRT, .STEP or .STP file.
