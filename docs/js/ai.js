@@ -1,7 +1,7 @@
 // Asks Claude for a plan straight from the browser with the user's own API key,
 // builds it, and sends any failure back so Claude can correct it (same loop as app/ai_planner.py).
-import { parsePlan, PlanError } from "./plan.js?v=202611201100";
-import { build, BuildError } from "./cad.js?v=202611201100";
+import { parsePlan, PlanError } from "./plan.js?v=202612111200";
+import { build, BuildError } from "./cad.js?v=202612111200";
 
 export const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1"];
 const TOOL = "submit_cad_plan";
@@ -25,7 +25,26 @@ export function checkPlan(plan, result) {
   if (holes != null && result.holes != null && holes !== result.holes) {
     out.push(`The built part has ${result.holes} round holes but the drawing shows ${holes}. Recheck hole counts, positions and the face they start from`);
   }
+  // Hole sizes: tapped holes are built at their tap drill, so the drawing's sizes are given the same way.
+  const sizes = plan.check?.hole_sizes;
+  if (sizes && result.hole_sizes) {
+    const built = new Map(result.hole_sizes.map((h) => [h.d, h.count]));
+    const near = (d) => [...built.keys()].find((b) => Math.abs(b - d) <= 0.02);
+    for (const h of sizes) {
+      const b = near(h.d), got = b === undefined ? 0 : built.get(b);
+      if (b !== undefined) built.delete(b);
+      if (got !== h.count) out.push(`The drawing shows ${h.count} hole(s) of Ø${h.d} but the part has ${got}. Recheck that callout`);
+    }
+    for (const [d, n] of built) out.push(`The part has ${n} hole(s) of Ø${d} that the drawing's hole list does not have`);
+  }
   return out;
+}
+
+// What the drawing leaves open: questions and estimated dimensions, so they are shown
+// as missing information instead of being taken as read.
+export function openPoints(plan) {
+  const low = plan.parameters.filter((p) => p.confidence === "low").map((p) => `${p.label || p.name} = ${+(+p.value).toFixed(4)} is an estimate${p.source ? ` (${p.source})` : ""}`);
+  return [...plan.questions, ...low];
 }
 
 export function tryBuild(raw) {

@@ -4,8 +4,8 @@
  * axes: neutral/inter/violet · posture: kept · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E3 S4 R4 V3 · weakest: E (the view stays an app shell), kept on purpose: positions and functions are the owner's */
 /* Hallmark · waive 75 · .app fits 100vh at ≥861px with four columns · body 14px so the builder fits one window without scrolling (owner's request) */
-@import url("./tokens.css?v=202611201100");
-@import url("./base.css?v=202611201100");
+@import url("./tokens.css?v=202612111200");
+@import url("./base.css?v=202612111200");
 
 @font-face{font-family:"Inter";font-weight:400;src:url(vendor/fonts/inter-latin-400-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+00D7,U+203A;font-display:swap}
 @font-face{font-family:"Inter";font-weight:500;src:url(vendor/fonts/inter-latin-500-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+00D7,U+203A;font-display:swap}
@@ -210,7 +210,7 @@ body:not(.has-model) .vlabel{opacity:0}
 
 /* result: figures and the three files */
 .result{display:flex;flex-direction:column;gap:var(--space-sm)}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-xs);margin:0}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-xs);margin:0}
 .stat{background:var(--color-paper-3);border-radius:var(--radius-control);padding:var(--space-xs) var(--space-sm);min-width:0}
 .stat.wide{grid-column:1/-1;display:flex;align-items:baseline;gap:var(--space-sm)}
 .stat dt{font-size:var(--text-xs);color:var(--color-muted);line-height:1.35}
@@ -369,7 +369,7 @@ dialog .steps.small{font-size:var(--text-sm);gap:var(--space-xs)}
   .frame{flex:1 1 auto;height:auto;min-height:260px}
   .views{min-height:0}
   body.has-model .frame{min-height:300px}
-  .stats{grid-template-columns:minmax(0,1.3fr) minmax(0,1.5fr) repeat(3,minmax(0,1fr));gap:var(--space-xs)}
+  .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-xs)}
   .stat{padding:var(--space-xs) var(--space-sm);display:flex;flex-direction:column;justify-content:space-between}
   .stat.wide{grid-column:auto;display:flex}
   .stat dd,.stat.wide dd{font-size:var(--text-sm);margin:var(--space-3xs) 0 0}

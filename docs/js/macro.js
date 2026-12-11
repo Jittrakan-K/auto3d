@@ -1,7 +1,10 @@
 // Writes the SOLIDWORKS macro (.swb). Same text as app/sw_macro.py, checked by tools/parity.mjs.
 // It runs in SOLIDWORKS 2018 and newer and saves an SLDPRT in that version, with a Feature Tree.
-let HELPERS = "";
+let HELPERS = "", FEATURE_HELPERS = "";
 export function useHelpers(text) { HELPERS = text; }
+// Subs for pattern, mirror, rib, sheet metal, sweep and loft; added only to macros that use them,
+// so a macro for the original feature set stays the same as the desktop app's.
+export function useFeatureHelpers(text) { FEATURE_HELPERS = text; }
 
 const ascii = (text, fallback) => (text || "").replace(/[^A-Za-z0-9 _.\-]/g, "").trim() || fallback;
 
@@ -45,14 +48,60 @@ function wizardLine(step, last) {
     "        WizFlag 1\n        Exit Sub\n    End If\n    WizFlag 0";
 }
 
+const PLANE_IDX = { Front: 0, Top: 1, Right: 2 };
+const AX_IDX = { Z: 0, Y: 1, X: 2 };
+const sketchOn = (idx, offset, segs) => [`    BeginSketch SidePlane(${idx}, ${m(offset)})`, ...segs.map(entity), "    nm = EndSketch()"];
+const openLines = (pts) => pts.slice(1).map((p, i) => ({ t: "line", a: pts[i], b: p }));
+
+// Native SOLIDWORKS feature for a step: the sketches it needs, then a call that returns
+// True when SOLIDWORKS made it and it matches. When it is False the plain feature after it is built.
+function nativeLines(step, last) {
+  const n = step.native, label = ascii(step.name, step.id), idx = PLANE_IDX[step.plane];
+  const pre = ["    Dim nm As String"];
+  let call;
+  if (n.type === "pattern") {
+    const names = n.sources.join(";");
+    if (n.kind === "linear") {
+      call = `LinPattern("${label}", "${names}", ${n.ax1}, ${n.n1}, ${m(n.s1)}, ${n.ax2}, ${n.n2}, ${m(n.s2)}, ${expect(last)})`;
+    } else if (n.kind === "circular") {
+      const k = { X: 0, Y: 1, Z: 2 }[n.axis];
+      const others = [0, 1, 2].filter((j) => j !== k); // the two planes that cross on the axis
+      const pl = others.map((j) => [AX_IDX["XYZ"[j]], m(n.center[j])]).flat().join(", ");
+      call = `CirPattern("${label}", "${names}", ${pl}, ${n.n}, ${num(rad(n.step_deg))}, ${expect(last)})`;
+    } else {
+      call = `MirPattern("${label}", "${names}", ${n.plane}, ${m(n.at)}, ${expect(last)})`;
+    }
+  } else if (n.type === "rib") {
+    pre.push(...sketchOn(idx, step.offset, openLines(n.points)));
+    call = `RibFeat("${label}", nm, ${m(step.depth)}, ${expect(last)})`;
+  } else if (n.type === "sheet") {
+    pre.push(...sketchOn(idx, step.offset, openLines(n.points)));
+    call = `SheetFlange("${label}", nm, ${m(n.t)}, ${m(n.r)}, ${m(step.depth)}, ${step.direction === "both" ? 6 : 0}, ${expect(last)})`;
+  } else if (n.type === "sweep") {
+    pre.push("    Dim pathNm As String", ...sketchOn(idx, step.offset, step.path), "    pathNm = nm");
+    const s = n.start, ax = AX_IDX[s.axis], at = s.a["XYZ".indexOf(s.axis)];
+    pre.push(...sketchOn(ax, at, n.profile));
+    call = `SweepFeat("${label}", nm, pathNm, ${expect(last)})`;
+  } else if (n.type === "loft") {
+    pre.push("    Dim names As String");
+    for (const sec of step.sections) pre.push(...sketchOn(idx, sec.offset, sec.loops.flat()), '    names = names & nm & ";"');
+    call = `LoftFeat("${label}", names, ${expect(last)})`;
+  }
+  if (n.fallback === false) return [...pre, `    If Not ${call} Then Problems = Problems & "${label} (make this feature by hand in SOLIDWORKS)" & vbCrLf`].join("\n");
+  return [...pre, `    If ${call} Then`, "        WizFlag 1", "        Exit Sub", "    End If", "    WizFlag 0"].join("\n");
+}
+
 function stepSub(i, step, steps) {
   const label = ascii(step.name, step.id);
   const lines = [`Sub Step${i}()`];
+  const group = steps.filter((s) => s === step || s.id.startsWith(`${step.id}_`));
   if (step.wizard) {
-    const group = steps.filter((s) => s === step || s.id.startsWith(`${step.id}_`));
     lines.push(wizardLine(step, group[group.length - 1]));
-  } else if (steps.some((s) => s.wizard && step.id.startsWith(`${s.id}_`))) {
-    lines.push("    If WizFlag() Then Exit Sub"); // already made by Hole Wizard with its hole
+  } else if (step.native) {
+    lines.push(nativeLines(step, group[group.length - 1]));
+    if (step.native.fallback === false) { lines.push("End Sub"); return lines.join("\n"); }
+  } else if (steps.some((s) => (s.wizard || s.native) && step.id.startsWith(`${s.id}_`))) {
+    lines.push("    If WizFlag() Then Exit Sub"); // already made by Hole Wizard or the native feature
   }
   if (step.kind === "fillet" || step.kind === "chamfer") {
     lines.push("    Part.ClearSelection2 True");
@@ -60,7 +109,8 @@ function stepSub(i, step, steps) {
     lines.push(`    ${step.kind === "fillet" ? "FinishFillet" : "FinishChamfer"} "${label}", ${m(step.size)}, ${expect(step)}`);
   } else {
     const idx = { Front: 0, Top: 1, Right: 2 }[step.plane];
-    lines.push("    Dim nm As String", `    BeginSketch OffsetPlane(${idx}, ${m(Math.max(step.offset, 0))})`);
+    if (!step.native) lines.push("    Dim nm As String");
+    lines.push(`    BeginSketch OffsetPlane(${idx}, ${m(Math.max(step.offset, 0))})`);
     for (const loop of step.loops) for (const s of loop) lines.push(entity(s));
     if (step.axis) {
       const [[ax, ay], [bx, by]] = step.axis;
@@ -87,7 +137,7 @@ export function render(steps, partName) {
   const fileName = ascii(partName, "AutoDesign_Part").replaceAll(" ", "_");
   const calls = steps.map((_, i) => `    Step${i + 1}`).join("\n");
   const subs = steps.map((s, i) => stepSub(i + 1, s, steps)).join("\n\n");
-  const head = `' AUTO DESIGN 3D macro for SOLIDWORKS 2018 (build 2026-11-20a)
+  const head = `' AUTO DESIGN 3D macro for SOLIDWORKS 2018 (build 2026-12-11a)
 ' Tools > Macro > Run, choose this .swb file (or paste it into a new macro).
 ' It builds the part, then saves ${fileName}.SLDPRT next to this macro.
 Option Explicit
@@ -131,6 +181,7 @@ ${calls}
     End If
 End Sub
 `;
-  const text = head + "\n" + subs + "\n" + HELPERS;
+  const extra = steps.some((s) => s.native) ? "\n" + FEATURE_HELPERS : "";
+  const text = head + "\n" + subs + "\n" + HELPERS + extra;
   return text.split(/\r\n|\n|\r/).filter((_, i, a) => !(i === a.length - 1 && _ === "")).join("\r\n") + "\r\n";
 }
