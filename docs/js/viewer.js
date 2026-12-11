@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { OrbitControls } from "../vendor/OrbitControls.js?v=202612112030";
-import { RoomEnvironment } from "../vendor/RoomEnvironment.js?v=202612112030";
+import { OrbitControls } from "../vendor/OrbitControls.js?v=202612112100";
+import { RoomEnvironment } from "../vendor/RoomEnvironment.js?v=202612112100";
 
 // Directions follow SOLIDWORKS (Y up). Third angle layout: top above front, right beside it.
 const DIRS = {

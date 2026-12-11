@@ -7,8 +7,8 @@ const MAX_PAGES = 2;
 let pdfjs = null;
 async function loadPdf() {
   if (!pdfjs) {
-    pdfjs = await import("../vendor/pdfjs/pdf.min.mjs?v=202612112030");
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdfjs/pdf.worker.min.mjs?v=202612112030", import.meta.url).href;
+    pdfjs = await import("../vendor/pdfjs/pdf.min.mjs?v=202612112100");
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdfjs/pdf.worker.min.mjs?v=202612112100", import.meta.url).href;
   }
   return pdfjs;
 }

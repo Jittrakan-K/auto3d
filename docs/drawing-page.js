@@ -1,6 +1,6 @@
-import { makeDrawing, projectAll, fmtScale, fmtLen } from "./js/drawing.js?v=202612112030";
-import { toSVG, toDXF, toPDF } from "./js/export2d.js?v=202612112030";
-import { useDrawingHelpers, drawingMacro } from "./js/macro.js?v=202612112030";
+import { makeDrawing, projectAll, fmtScale, fmtLen } from "./js/drawing.js?v=202612112100";
+import { toSVG, toDXF, toPDF } from "./js/export2d.js?v=202612112100";
+import { useDrawingHelpers, drawingMacro } from "./js/macro.js?v=202612112100";
 
 const $ = (id) => document.getElementById(id);
 const state = { K: null, shape: null, views: null, name: "", drawing: null };
@@ -18,7 +18,7 @@ function download(blob, name) {
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 async function loadKernel() {
-  const K = await import("./vendor/kernel/cad-kernel.js?v=202612112030");
+  const K = await import("./vendor/kernel/cad-kernel.js?v=202612112100");
   const wasm = new URL("vendor/kernel/replicad_single.wasm", document.baseURI).href;
   K.setOC(await K.opencascade({ locateFile: () => wasm }));
   state.K = K;
@@ -85,7 +85,15 @@ for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, (e) => { e
 for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); });
 async function takeFile(file) {
   if (!file) return;
-  if (!/\.(step|stp)$/i.test(file.name)) { fail("Choose a .step or .stp file. For SLDPRT, save it as STEP in SOLIDWORKS first"); return; }
+  if (/\.sldprt$/i.test(file.name)) {
+    // SLDPRT is a closed SOLIDWORKS format: no browser engine can read its geometry.
+    fail("A .SLDPRT can't be read in the browser. Use the drawing macro above: it opens SLDPRT 2018+ (and STEP) in SOLIDWORKS and saves the .SLDDRW and a PDF");
+    const box = document.querySelector(".sw-drawing");
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+    box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash");
+    return;
+  }
+  if (!/\.(step|stp)$/i.test(file.name)) { fail("Choose a .step, .stp or .sldprt file"); return; }
   if (!state.K) { fail("The engine is still loading, try again in a moment"); return; }
   await loadStep(await file.text(), file.name);
 }
@@ -134,7 +142,7 @@ function handoff() {
 
 $("dw-sw-macro").onclick = async () => {
   try {
-    const r = await fetch("assets/macro-drawing.bas?v=202612112030");
+    const r = await fetch("assets/macro-drawing.bas?v=202612112100");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     useDrawingHelpers(await r.text());
     download(new Blob([drawingMacro()], { type: "text/plain" }), "AUTO3D_DRAWING.swb");
