@@ -1,12 +1,12 @@
-import { Viewer } from "./js/viewer.js?v=202612111600";
-import { useKernel, stepBlob, verifyStep, meshOf } from "./js/cad.js?v=202612111600";
-import { useHelpers, useFeatureHelpers, render as renderMacro } from "./js/macro.js?v=202612111600";
-import { canSnap, drawingPng } from "./js/snap.js?v=202612111600";
-import { startGuide, autoGuide } from "./js/guide.js?v=202612111600";
-import { MODELS, makePlan, toBlocks, tryBuild, checkPlan, openPoints, AiError } from "./js/ai.js?v=202612111600";
-import { quickPlan } from "./js/quick.js?v=202612111600";
-import { addEntry, getEntry, loadHistory } from "./js/history.js?v=202612111600";
-import { task } from "./js/progress.js?v=202612111600";
+import { Viewer } from "./js/viewer.js?v=202612111830";
+import { useKernel, stepBlob, verifyStep, meshOf } from "./js/cad.js?v=202612111830";
+import { useHelpers, useFeatureHelpers, useDrawingHelpers, drawingMacro, render as renderMacro } from "./js/macro.js?v=202612111830";
+import { canSnap, drawingPng } from "./js/snap.js?v=202612111830";
+import { startGuide, autoGuide } from "./js/guide.js?v=202612111830";
+import { MODELS, makePlan, toBlocks, tryBuild, checkPlan, openPoints, AiError } from "./js/ai.js?v=202612111830";
+import { quickPlan } from "./js/quick.js?v=202612111830";
+import { addEntry, getEntry, loadHistory } from "./js/history.js?v=202612111830";
+import { task } from "./js/progress.js?v=202612111830";
 
 const $ = (id) => document.getElementById(id);
 const VIEW_NAMES = { iso: "Isometric", front: "Front", top: "Top", right: "Right" };
@@ -64,20 +64,28 @@ function refreshStatus() {
   $("generate").disabled = !state.kernel;
 }
 
+// VBA that makes the 2D drawing in SOLIDWORKS; also needed before the kernel is ready.
+const drawingBas = () => (state.drawingBas ||= fetch("assets/macro-drawing.bas?v=202612111830")
+  .then((r) => { if (!r.ok) throw new Error(`drawing macro: HTTP ${r.status}`); return r.text(); })
+  .then((t) => { useDrawingHelpers(t); return t; })
+  .catch((e) => { state.drawingBas = null; throw e; }));
+const DRAWING_STORE = "auto3d.withDrawing";
+
 async function loadKernel() {
   const [K, helpers, schema, system] = await Promise.all([
-    import("./vendor/kernel/cad-kernel.js?v=202612111600"),
-    fetch("assets/macro-helpers.bas?v=202612111600").then((r) => r.text()),
-    fetch("assets/plan-schema.json?v=202612111600").then((r) => r.json()),
-    fetch("assets/system-prompt.txt?v=202612111600").then((r) => r.text()),
+    import("./vendor/kernel/cad-kernel.js?v=202612111830"),
+    fetch("assets/macro-helpers.bas?v=202612111830").then((r) => r.text()),
+    fetch("assets/plan-schema.json?v=202612111830").then((r) => r.json()),
+    fetch("assets/system-prompt.txt?v=202612111830").then((r) => r.text()),
   ]);
-  state.chatFormat = await fetch("assets/chat-format.txt?v=202612111600").then((r) => r.text());
+  state.chatFormat = await fetch("assets/chat-format.txt?v=202612111830").then((r) => r.text());
   const wasm = new URL("vendor/kernel/replicad_single.wasm", document.baseURI).href;
   const oc = await K.opencascade({ locateFile: () => wasm });
   K.setOC(oc);
   useKernel(K);
   useHelpers(helpers);
-  useFeatureHelpers(await fetch("assets/macro-features.bas?v=202612111600").then((r) => r.text()));
+  useFeatureHelpers(await fetch("assets/macro-features.bas?v=202612111830").then((r) => r.text()));
+  await drawingBas();
   Object.assign(state, { kernel: K, DxfParser: K.DxfParser, schema, system });
 }
 
@@ -532,8 +540,17 @@ $("copy-launcher").onclick = async () => {
 
 $("dl-sw").onclick = () => {
   const name = safeName(state.job.plan.name);
+  const macro = $("with-drawing").checked ? renderMacro(state.job.result.steps, state.job.plan.name, { drawing: true }) : state.job.macro;
   // The _AD3D suffix lets the AUTO_DESIGN_3D.swb toolbar macro find the newest download.
-  download(new Blob([state.job.macro], { type: "text/plain" }), `${name}_AD3D.swb`);
+  download(new Blob([macro], { type: "text/plain" }), `${name}_AD3D.swb`);
+};
+$("with-drawing").checked = store.get(DRAWING_STORE) !== "off";
+$("with-drawing").onchange = () => store.set(DRAWING_STORE, $("with-drawing").checked ? "" : "off");
+$("dl-drawing-macro").onclick = async () => {
+  try {
+    await drawingBas();
+    download(new Blob([drawingMacro()], { type: "text/plain" }), "AUTO3D_DRAWING.swb");
+  } catch (e) { fail(`Could not load the drawing macro: ${e.message}`); }
 };
 
 function press(selector, chosen) {
