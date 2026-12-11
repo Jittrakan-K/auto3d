@@ -119,7 +119,7 @@ Function DrwDims(v As Object) As Long
     On Error GoTo 0
 End Function
 
-Sub DrwAutoDim(drw As Object, v As Object, scheme As Long, hPlace As Long, vPlace As Long)
+Sub DrwAutoDim(drw As Object, v As Object, ByVal scheme As Long, ByVal hPlace As Long, ByVal vPlace As Long)
     ' SOLIDWORKS Auto Dimension on one view: 2 = ordinate (edges and hole centres), 1 = baseline.
     If v Is Nothing Then Exit Sub
     On Error Resume Next
@@ -130,10 +130,74 @@ Sub DrwAutoDim(drw As Object, v As Object, scheme As Long, hPlace As Long, vPlac
     On Error GoTo 0
 End Sub
 
+Sub DrwScale(sh As Object, ByVal s As Double)
+    On Error Resume Next
+    If s >= 1 Then
+        sh.SetScale s, 1, True, False
+    Else
+        sh.SetScale 1, CLng(1 / s), True, False
+    End If
+    On Error GoTo 0
+End Sub
+
+Sub DrwPlace(v As Object, ByVal x As Double, ByVal y As Double)
+    ' Puts a view's centre at x, y on the sheet (metres).
+    Dim pos(1) As Double
+    If v Is Nothing Then Exit Sub
+    pos(0) = x: pos(1) = y
+    On Error Resume Next
+    v.Position = pos
+    On Error GoTo 0
+End Sub
+
+Sub DrwDropSame(drw As Object, v As Object, ByVal size As Double)
+    ' Deletes this view's dimensions that repeat a size the main view already gives.
+    Dim dd As Variant, k As Long
+    If v Is Nothing Then Exit Sub
+    On Error Resume Next
+    dd = v.GetDisplayDimensions
+    If Not IsArray(dd) Then Exit Sub
+    drw.ClearSelection2 True
+    For k = 0 To UBound(dd)
+        If Abs(dd(k).GetDimension2(0).SystemValue - size) < 0.000005 Then dd(k).GetAnnotation.Select3 True, Nothing
+    Next k
+    drw.Extension.DeleteSelection2 0
+    drw.ClearSelection2 True
+    On Error GoTo 0
+End Sub
+
+Sub DrwTidy(drw As Object, v As Object)
+    ' Pulls dimensions that Auto Dimension left far from the view back next to it (and so onto
+    ' the sheet), then Auto Arrange spaces them evenly.
+    Dim dd As Variant, ol As Variant, an As Object, p As Variant, k As Long, n As Long, x As Double, y As Double
+    If v Is Nothing Then Exit Sub
+    On Error Resume Next
+    ol = v.GetOutline
+    dd = v.GetDisplayDimensions
+    If Not IsArray(dd) Or Not IsArray(ol) Then Exit Sub
+    drw.ClearSelection2 True
+    For k = 0 To UBound(dd)
+        Set an = dd(k).GetAnnotation
+        p = an.GetPosition
+        If IsArray(p) Then
+            x = p(0): y = p(1)
+            If x < ol(0) - 0.02 Then x = ol(0) - 0.012
+            If x > ol(2) + 0.02 Then x = ol(2) + 0.012
+            If y < ol(1) - 0.02 Then y = ol(1) - 0.012
+            If y > ol(3) + 0.02 Then y = ol(3) + 0.012
+            If x <> p(0) Or y <> p(1) Then an.SetPosition2 x, y, 0
+        End If
+        If an.Select3(True, Nothing) Then n = n + 1
+    Next k
+    If n > 0 Then drw.Extension.AlignDimensions 0, 0.006
+    drw.ClearSelection2 True
+    On Error GoTo 0
+End Sub
+
 Function DrwCallouts(drw As Object, v As Object, done As String) As String
     ' One hole callout per hole size seen end-on in this view, with "4x" when SOLIDWORKS
     ' does not count them itself (holes that are not Hole Wizard holes, e.g. from a STEP file).
-    ' Texts go in a column right of the view. Returns the keys done so far.
+    ' Texts go in a column just right of the view's top corner. Returns the keys done so far.
     Dim ents As Variant, e As Variant, c As Object, cp As Variant, j As Long, n As Long
     Dim keys() As String, cnt() As Long, edg() As Object, key As String
     Dim ol As Variant, dd As Object, txt As String
@@ -169,7 +233,7 @@ Function DrwCallouts(drw As Object, v As Object, done As String) As String
         drw.ClearSelection2 True
         drw.ActivateView v.Name
         If edg(j).Select4(False, Nothing) Then
-            Set dd = drw.AddHoleCallout2(ol(2) + 0.006, ol(3) - 0.004 - j * 0.011, 0)
+            Set dd = drw.AddHoleCallout2(ol(2) + 0.005, ol(3) - j * 0.009, 0)
             If Not dd Is Nothing Then
                 txt = dd.GetText(0) & dd.GetText(1) & dd.GetText(3)
                 If cnt(j) > 1 And InStr(txt, "NUM_INST") = 0 And Not (txt Like "*#x*" Or txt Like "*# x*") Then
@@ -191,7 +255,7 @@ Function MakeDrawing(mdl As Object, title As String) As String
     Dim x0 As Double, x1 As Double, y0 As Double, y1 As Double, s As Double, si As Double, q As Double
     Dim gL As Double, gT As Double, gM As Double, gB As Double, plate As Boolean, mainView As String
     Dim fx As Double, fy As Double, rx As Double, ty As Double, cx As Double, cy As Double, slack As Double
-    Dim e As Long, wn As Long, done As String
+    Dim e As Long, wn As Long, done As String, autoSc As Boolean
 
     path = mdl.GetPathName
     If path = "" Then
@@ -249,30 +313,30 @@ Function MakeDrawing(mdl As Object, title As String) As String
     End If
 
     ' Free area: above the title block strip at the bottom, below the logo row at the top.
-    ' Room is left for the ordinate dimensions (left and above) and the callouts (right).
+    ' Room is left for the ordinate dimensions (left, and above a plate or below the main view
+    ' of a part that also gets a top view), and for the callouts between main and side view.
     x0 = 0.012: x1 = W - 0.012: y0 = 0.064: y1 = H - 0.022
-    gL = 0.024: gT = 0.024: gM = 0.05: gB = 0.01
+    gL = 0.02: gM = 0.045
+    If plate Then
+        gB = 0.008: gT = 0.02
+    Else
+        gB = 0.02: gT = 0.012
+    End If
     s = (x1 - x0 - gL - gM - 0.012) / (A + T)
     If plate Then
         q = (y1 - y0 - gT - gB) / B
     Else
-        q = (y1 - y0 - 2 * gT - gB) / (B + T)
+        q = (y1 - y0 - gB - gT - 0.006) / (B + T)
     End If
     If q < s Then s = q
     If s <= 0 Then s = 0.01
     s = DrwStd(s)
-    On Error Resume Next
-    If s >= 1 Then
-        sh.SetScale s, 1, True, False
-    Else
-        sh.SetScale 1, CLng(1 / s), True, False
-    End If
-    On Error GoTo 0
+    DrwScale sh, s
 
     If plate Then
         slack = (y1 - y0) - (s * B + gT + gB)
     Else
-        slack = (y1 - y0) - (s * (B + T) + 2 * gT + gB)
+        slack = (y1 - y0) - (s * (B + T) + gB + gT + 0.006)
     End If
     If slack < 0 Then slack = 0
     fx = x0 + gL + s * A / 2
@@ -280,8 +344,13 @@ Function MakeDrawing(mdl As Object, title As String) As String
     rx = fx + s * A / 2 + gM + s * T / 2
     ty = fy + s * B / 2 + gT + s * T / 2
 
+    ' "Automatically scale new drawing views" would change the sheet scale on the first view
+    ' and push the views into each other: off while the views are made, then put back.
+    autoSc = swApp.GetUserPreferenceToggle(86)
+    swApp.SetUserPreferenceToggle 86, False
     Set vM = drw.CreateDrawViewFromModelView3(path, mainView, fx, fy, 0)
     If vM Is Nothing Then
+        swApp.SetUserPreferenceToggle 86, autoSc
         MakeDrawing = "Drawing: SOLIDWORKS could not place the main view of " & path
         Exit Function
     End If
@@ -296,11 +365,15 @@ Function MakeDrawing(mdl As Object, title As String) As String
         Set vT = drw.CreateUnfoldedViewAt3(fx, ty, 0, False)
     End If
     drw.ClearSelection2 True
+    swApp.SetUserPreferenceToggle 86, autoSc
+    DrwScale sh, s
+    DrwPlace vM, fx, fy
+    DrwPlace vR, rx, fy
+    DrwPlace vT, fx, ty
 
-    ' Shaded isometric in the larger free corner: above the views, or right of the side view.
+    ' Shaded isometric in the larger free corner: above the side view, or right of it.
     cx = x1 - (fx + s * A / 2 + gM * 0.5)
-    cy = y1 - (fy + s * B / 2 + gT)
-    If Not plate Then cy = y1 - (ty + s * T / 2 + gT * 0.5)
+    cy = y1 - (fy + s * B / 2 + 0.008)
     si = DrwIsoFit(cx, cy, X, Y, Z)
     q = DrwIsoFit(x1 - (rx + s * T / 2 + 0.012), y1 - y0, X, Y, Z)
     If q > si Then
@@ -321,14 +394,22 @@ Function MakeDrawing(mdl As Object, title As String) As String
         vI.UseSheetScale = False
         vI.ScaleDecimal = si
         vI.SetDisplayMode3 False, 7, False, True
+        DrwPlace vI, cx, cy
         On Error GoTo 0
     End If
 
-    ' Ordinate dimensions on the main view (above and left), baseline on the side and top views,
+    ' Ordinate dimensions on the main view, baseline on the side view without the height the
+    ' main view already gives; dimensions pulled in next to their view and auto-arranged;
     ' then the hole callouts, main view first.
-    DrwAutoDim drw, vM, 2, 1, -1
+    If plate Then
+        DrwAutoDim drw, vM, 2, 1, -1
+    Else
+        DrwAutoDim drw, vM, 2, -1, -1
+    End If
     DrwAutoDim drw, vR, 1, 1, 1
-    DrwAutoDim drw, vT, 1, 1, 1
+    DrwDropSame drw, vR, B
+    DrwTidy drw, vM
+    DrwTidy drw, vR
     done = DrwCallouts(drw, vM, "")
     done = DrwCallouts(drw, vR, done)
     done = DrwCallouts(drw, vT, done)
