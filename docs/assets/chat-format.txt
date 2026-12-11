@@ -8,12 +8,12 @@ PLAN FORMAT (JSON, lengths in mm, any number may instead be a string "=expressio
   "features": [ ...features in build order... ],
   "assumptions": ["English text"],
   "questions": ["English text"],
-  "check": {"size": [X, Y, Z], "holes": 0}
+  "check": {"size": [X, Y, Z], "holes": 0, "hole_sizes": [{"d": 3.3, "count": 7}]}
 }
 
-`check` holds what the drawing or command says: overall size [X, Y, Z] in mm in this plan's orientation, and the number of round holes. The built part is measured against it.
+`check` holds what the drawing or command says: overall size [X, Y, Z] in mm in this plan's orientation, the number of round holes, and the holes by built diameter (tap drill for tapped holes). The built part is measured against it.
 
-The first feature must be an extrude or a revolve with cut false. Every feature has a unique "id" (F1, F2, ...) and a "name".
+The first feature must be an extrude, sweep, loft, sheet_metal or a revolve with cut false. Every feature has a unique "id" (F1, F2, ...) and a "name".
 
 FEATURES
 - extrude: {"id","name","type":"extrude","plane":"Front|Top|Right","offset":0,"sketch":[entities],"depth":>0,"direction":"normal|reverse|both"}
@@ -22,6 +22,13 @@ FEATURES
 - hole: {"id","name","type":"hole","plane","offset","direction":"normal|reverse","points":[[x,y],...] and/or "bolt_circle":{"cx","cy","pcd","count","start_deg"} and/or "grid":{"cx","cy","nx","ny","dx","dy"},"diameter","depth" OR "through":true, optional "cbore_d"+"cbore_depth" OR "csk_d"+"csk_angle_deg", optional "thread":"M4x0.7" (tapped; diameter = tap drill) with "tap_type":"bottoming|standard" and "thread_depth", optional "screw":"M3", optional "end":"up_to_next|through_all"} (THRU and THRU ALL on a drawing: "through":true, "end":"up_to_next")
 - fillet: {"id","name","type":"fillet","radius","edges":selector}
 - chamfer: {"id","name","type":"chamfer","distance","edges":selector}
+- pattern: {"id","name","type":"pattern","kind":"linear","features":["F2"],"axis":"X|Y|Z","count":n,"spacing":d, optional "axis2","count2","spacing2"}
+  or {"kind":"circular","features":[...],"axis" (normal of the features' plane),"center":[x,y,z],"count":n,"angle_deg":step (default 360/count)}
+  or {"kind":"mirror","features":[...],"axis" (mirror plane normal),"at":position}   (copies earlier extrude, cut or hole features; count includes the original)
+- rib: {"id","name","type":"rib","plane","offset","points":[[x,y],...] open line,"thickness"}  (centred on the plane, runs on until it meets the part)
+- sweep: {"id","name","type":"sweep","plane","offset","path":{"start":[x,y],"segments":[line_to/arc_to ...]} open, first segment straight along X, Y or Z,"profile":{"type":"circle","d","inner_d"} or {"type":"rect","w","h"}}
+- loft: {"id","name","type":"loft","sections":[{"plane","offset","sketch":[one closed entity]}, ...]}  (same plane, offsets increasing)
+- sheet_metal: {"id","name","type":"sheet_metal","plane","offset","path":{"start":[x,y],"segments":[{"line_to":[x,y]},...]} one face of the sheet,"thickness","bend_radius" (inner, 0 = sharp),"width","direction":"normal|reverse|both","side":"left|right"}
 
 SKETCH ENTITIES (2D sketch coordinates on the plane)
 - {"type":"rect","cx":0,"cy":0,"w":>0,"h":>0}

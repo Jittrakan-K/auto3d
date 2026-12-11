@@ -1,12 +1,12 @@
-import { Viewer } from "./js/viewer.js?v=202611201100";
-import { useKernel, stepBlob, verifyStep, meshOf } from "./js/cad.js?v=202611201100";
-import { useHelpers, render as renderMacro } from "./js/macro.js?v=202611201100";
-import { canSnap, drawingPng } from "./js/snap.js?v=202611201100";
-import { startGuide, autoGuide } from "./js/guide.js?v=202611201100";
-import { MODELS, makePlan, toBlocks, tryBuild, checkPlan, AiError } from "./js/ai.js?v=202611201100";
-import { quickPlan } from "./js/quick.js?v=202611201100";
-import { addEntry, getEntry, loadHistory } from "./js/history.js?v=202611201100";
-import { task } from "./js/progress.js?v=202611201100";
+import { Viewer } from "./js/viewer.js?v=202612111200";
+import { useKernel, stepBlob, verifyStep, meshOf } from "./js/cad.js?v=202612111200";
+import { useHelpers, useFeatureHelpers, render as renderMacro } from "./js/macro.js?v=202612111200";
+import { canSnap, drawingPng } from "./js/snap.js?v=202612111200";
+import { startGuide, autoGuide } from "./js/guide.js?v=202612111200";
+import { MODELS, makePlan, toBlocks, tryBuild, checkPlan, openPoints, AiError } from "./js/ai.js?v=202612111200";
+import { quickPlan } from "./js/quick.js?v=202612111200";
+import { addEntry, getEntry, loadHistory } from "./js/history.js?v=202612111200";
+import { task } from "./js/progress.js?v=202612111200";
 
 const $ = (id) => document.getElementById(id);
 const VIEW_NAMES = { iso: "Isometric", front: "Front", top: "Top", right: "Right" };
@@ -66,17 +66,18 @@ function refreshStatus() {
 
 async function loadKernel() {
   const [K, helpers, schema, system] = await Promise.all([
-    import("./vendor/kernel/cad-kernel.js?v=202611201100"),
-    fetch("assets/macro-helpers.bas?v=202611201100").then((r) => r.text()),
-    fetch("assets/plan-schema.json?v=202611201100").then((r) => r.json()),
-    fetch("assets/system-prompt.txt?v=202611201100").then((r) => r.text()),
+    import("./vendor/kernel/cad-kernel.js?v=202612111200"),
+    fetch("assets/macro-helpers.bas?v=202612111200").then((r) => r.text()),
+    fetch("assets/plan-schema.json?v=202612111200").then((r) => r.json()),
+    fetch("assets/system-prompt.txt?v=202612111200").then((r) => r.text()),
   ]);
-  state.chatFormat = await fetch("assets/chat-format.txt?v=202611201100").then((r) => r.text());
+  state.chatFormat = await fetch("assets/chat-format.txt?v=202612111200").then((r) => r.text());
   const wasm = new URL("vendor/kernel/replicad_single.wasm", document.baseURI).href;
   const oc = await K.opencascade({ locateFile: () => wasm });
   K.setOC(oc);
   useKernel(K);
   useHelpers(helpers);
+  useFeatureHelpers(await fetch("assets/macro-features.bas?v=202612111200").then((r) => r.text()));
   Object.assign(state, { kernel: K, DxfParser: K.DxfParser, schema, system });
 }
 
@@ -132,10 +133,16 @@ async function showJob(raw, plan, result, source) {
   v.textContent = verify.ok ? "Passed" : `Off by ${verify.diff_percent}%`;
   v.className = `pill ${verify.ok ? "ok" : "bad"}`;
 
-  show($("questions-box"), plan.questions.length > 0);
-  list($("questions"), plan.questions);
-  const notes = [...checkPlan(plan, result).map((m) => `Does not match the drawing: ${m}`),
-    ...(result.warnings || []), ...plan.assumptions];
+  const mismatch = checkPlan(plan, result);
+  const open = [...mismatch.map((m) => `Does not match the drawing: ${m}`), ...openPoints(plan)];
+  show($("questions-box"), open.length > 0);
+  list($("questions"), open);
+  const c = $("tb-check");
+  const checked = plan.check && (plan.check.size || plan.check.holes != null || plan.check.hole_sizes);
+  c.textContent = !checked ? "Not checked" : mismatch.length ? `${mismatch.length} to fix` : "Matches";
+  c.className = `pill ${!checked ? "wait" : mismatch.length ? "bad" : "ok"}`;
+  c.title = checked ? "Overall size, number of holes and hole sizes read off the drawing, measured on the built part" : "No sizes from a drawing to compare with";
+  const notes = [...(result.warnings || []), ...plan.assumptions];
   show($("assume-box"), notes.length > 0);
   list($("assumptions"), notes);
   renderDims(raw, plan);

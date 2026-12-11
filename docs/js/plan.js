@@ -80,7 +80,7 @@ export function evaluate(expr, names) {
   return v;
 }
 
-const INT_KEYS = new Set(["count", "nx", "ny", "sides"]);
+const INT_KEYS = new Set(["count", "count2", "nx", "ny", "sides"]);
 
 export function resolve(raw) {
   const data = structuredClone(raw);
@@ -196,6 +196,52 @@ function checkSketch(c, f, path) {
   f.sketch.forEach((e, i) => checkEntity(c, e, `${path}.sketch.${i}`));
 }
 
+export const FEATURE_TYPES = ["extrude", "cut", "revolve", "hole", "fillet", "chamfer", "pattern", "rib", "sweep", "loft", "sheet_metal"];
+const AXIS = ["X", "Y", "Z"];
+// Features a pattern can copy: ones made from a sketch on a plane.
+export const PATTERNABLE = ["extrude", "cut", "hole"];
+
+// An open path: start point, then straight lines (and arcs when arcs are allowed).
+function checkPath(c, p, path, arcs) {
+  if (!c.obj(p, path, ["start", "segments"])) return;
+  c.point(p.start, `${path}.start`);
+  if (!Array.isArray(p.segments) || p.segments.length < 1) { c.at(`${path}.segments`, "needs at least 1 segment"); return; }
+  p.segments.forEach((s, i) => {
+    const sp = `${path}.segments.${i}`;
+    if (s && "line_to" in s) { if (c.obj(s, sp, ["line_to"])) c.point(s.line_to, `${sp}.line_to`); }
+    else if (arcs && s && "arc_to" in s) {
+      if (!c.obj(s, sp, ["arc_to", "center", "ccw"])) return;
+      c.point(s.arc_to, `${sp}.arc_to`); c.point(s.center, `${sp}.center`);
+      if (s.ccw === undefined) s.ccw = true;
+    } else c.at(sp, arcs ? "must have line_to or arc_to" : "must have line_to (bends are added from bend_radius)");
+  });
+}
+
+function checkPattern(c, f, path) {
+  const kind = c.enumOf(f, "kind", path, ["linear", "circular", "mirror"], "linear");
+  if (!Array.isArray(f.features) || !f.features.length || !f.features.every((x) => typeof x === "string")) c.at(`${path}.features`, "must list the ids of the features to copy");
+  if (!AXIS.includes(f.axis)) c.at(`${path}.axis`, "must be X, Y or Z");
+  if (kind === "linear") {
+    c.num(f, "count", path, { required: true, int: true, ge: 2, le: 500 });
+    const s = c.num(f, "spacing", path, { required: true });
+    if (s === 0) c.at(`${path}.spacing`, "must not be 0");
+    if (f.axis2 != null) {
+      if (!AXIS.includes(f.axis2) || f.axis2 === f.axis) c.at(`${path}.axis2`, "must be X, Y or Z and differ from axis");
+      c.num(f, "count2", path, { required: true, int: true, ge: 1, le: 500 });
+      const s2 = c.num(f, "spacing2", path, { required: true });
+      if (s2 === 0) c.at(`${path}.spacing2`, "must not be 0");
+    }
+  } else if (kind === "circular") {
+    c.num(f, "count", path, { required: true, int: true, ge: 2, le: 500 });
+    if (f.center === undefined) f.center = [0, 0, 0];
+    if (!Array.isArray(f.center) || f.center.length !== 3 || !f.center.every(Number.isFinite)) c.at(`${path}.center`, "must be [x, y, z] on the axis");
+    if (f.angle_deg === undefined && Number.isInteger(f.count)) f.angle_deg = 360 / f.count;
+    c.num(f, "angle_deg", path, { gt: 0, le: 360 });
+  } else {
+    c.num(f, "at", path, { def: 0 });
+  }
+}
+
 function checkFeature(c, f, path) {
   const base = ["id", "name", "type"];
   const type = f && f.type;
@@ -207,12 +253,17 @@ function checkFeature(c, f, path) {
       "thread", "tap_type", "thread_depth", "screw", "end"],
     fillet: ["radius", "edges"],
     chamfer: ["distance", "edges"],
+    pattern: ["kind", "features", "axis", "count", "spacing", "axis2", "count2", "spacing2", "center", "angle_deg", "at"],
+    rib: ["plane", "offset", "points", "thickness"],
+    sweep: ["plane", "offset", "path", "profile"],
+    loft: ["sections"],
+    sheet_metal: ["plane", "offset", "path", "thickness", "bend_radius", "width", "direction", "side"],
   }[type];
-  if (!fields) { c.at(`${path}.type`, "must be extrude, cut, revolve, hole, fillet or chamfer"); return; }
+  if (!fields) { c.at(`${path}.type`, `must be ${FEATURE_TYPES.join(", ")}`); return; }
   if (!c.obj(f, path, [...base, ...fields])) return;
   if (typeof f.id !== "string" || !f.id) c.at(`${path}.id`, "field required");
   c.str(f, "name", path);
-  if (["extrude", "cut", "revolve", "hole"].includes(type)) {
+  if (["extrude", "cut", "revolve", "hole", "rib", "sweep", "sheet_metal"].includes(type)) {
     if (!PLANES.includes(f.plane)) c.at(`${path}.plane`, "must be Front, Top or Right");
   }
   if (type === "extrude") {
@@ -276,6 +327,48 @@ function checkFeature(c, f, path) {
     c.num(f, "thread_depth", path, { gt: 0 });
     if (has("screw") && (typeof f.screw !== "string" || !/^M\d+(\.\d+)?$/.test(f.screw.trim()))) c.at(`${path}.screw`, "must be a screw size like M3");
     c.enumOf(f, "end", path, ["up_to_next", "through_all"], "up_to_next");
+  } else if (type === "pattern") {
+    checkPattern(c, f, path);
+  } else if (type === "rib") {
+    c.num(f, "offset", path, { def: 0 });
+    if (!Array.isArray(f.points) || f.points.length < 2) c.at(`${path}.points`, "needs at least 2 points");
+    else f.points.forEach((p, i) => c.point(p, `${path}.points.${i}`));
+    c.num(f, "thickness", path, { required: true, gt: 0 });
+  } else if (type === "sweep") {
+    c.num(f, "offset", path, { def: 0 });
+    checkPath(c, f.path, `${path}.path`, true);
+    const pr = f.profile, pp = `${path}.profile`;
+    if (pr?.type === "circle") {
+      if (c.obj(pr, pp, ["type", "d", "inner_d"])) {
+        const d = c.num(pr, "d", pp, { required: true, gt: 0 });
+        const di = c.num(pr, "inner_d", pp, { gt: 0 });
+        if (di !== undefined && d !== undefined && di >= d) c.at(pp, "inner_d must be smaller than d");
+      }
+    } else if (pr?.type === "rect") {
+      if (c.obj(pr, pp, ["type", "w", "h"])) { c.num(pr, "w", pp, { required: true, gt: 0 }); c.num(pr, "h", pp, { required: true, gt: 0 }); }
+    } else c.at(`${pp}.type`, "must be circle or rect");
+  } else if (type === "loft") {
+    if (!Array.isArray(f.sections) || f.sections.length < 2) { c.at(`${path}.sections`, "needs at least 2 sections"); return; }
+    f.sections.forEach((s, i) => {
+      const sp = `${path}.sections.${i}`;
+      if (!c.obj(s, sp, ["plane", "offset", "sketch"])) return;
+      if (!PLANES.includes(s.plane)) c.at(`${sp}.plane`, "must be Front, Top or Right");
+      c.num(s, "offset", sp, { def: 0 });
+      if (!Array.isArray(s.sketch) || s.sketch.length !== 1) c.at(`${sp}.sketch`, "needs exactly one closed entity");
+      else checkEntity(c, s.sketch[0], `${sp}.sketch.0`);
+    });
+    const s0 = f.sections[0];
+    if (f.sections.some((s) => s?.plane !== s0?.plane)) c.at(`${path}.sections`, "all sections must be on the same plane, at different offsets");
+    const offs = f.sections.map((s) => s?.offset);
+    if (offs.some((o, i) => i && !(o > offs[i - 1]))) c.at(`${path}.sections`, "section offsets must increase");
+  } else if (type === "sheet_metal") {
+    c.num(f, "offset", path, { def: 0 });
+    checkPath(c, f.path, `${path}.path`, false);
+    c.num(f, "thickness", path, { required: true, gt: 0 });
+    c.num(f, "bend_radius", path, { def: 0, ge: 0 });
+    c.num(f, "width", path, { required: true, gt: 0 });
+    c.enumOf(f, "direction", path, ["normal", "reverse", "both"], "normal");
+    c.enumOf(f, "side", path, ["left", "right"], "left");
   } else {
     c.num(f, type === "fillet" ? "radius" : "distance", path, { required: true, gt: 0 });
     if (f.edges === undefined) f.edges = {};
@@ -306,7 +399,11 @@ export function parsePlan(raw) {
   const c = new Checker();
   c.obj(data, "plan", ["name", "description", "density_g_cm3", "parameters", "features", "assumptions", "questions", "check"]);
   if (data.check != null) {
-    if (c.obj(data.check, "check", ["size", "holes"])) {
+    if (c.obj(data.check, "check", ["size", "holes", "hole_sizes"])) {
+      const hs = data.check.hole_sizes;
+      if (hs != null && !(Array.isArray(hs) && hs.every((h) => h && typeof h.d === "number" && h.d > 0 && Number.isInteger(h.count) && h.count > 0))) {
+        c.at("check.hole_sizes", "must be a list of {d, count}");
+      }
       const sz = data.check.size;
       if (sz != null && !(Array.isArray(sz) && sz.length === 3 && sz.every((v) => typeof v === "number" && v > 0))) c.at("check.size", "must be three positive numbers [X, Y, Z]");
       if (data.check.holes != null && !(Number.isInteger(data.check.holes) && data.check.holes >= 0)) c.at("check.holes", "must be a whole number");
@@ -333,11 +430,23 @@ export function parsePlan(raw) {
   } else {
     data.features.forEach((f, i) => checkFeature(c, f, `features.${i}`));
     const first = data.features[0];
-    if (!(first.type === "extrude" || (first.type === "revolve" && !first.cut))) {
-      c.at("features", "the first feature must be an extrude or a non-cut revolve");
+    if (!(["extrude", "sweep", "loft", "sheet_metal"].includes(first.type) || (first.type === "revolve" && !first.cut))) {
+      c.at("features", "the first feature must be an extrude, sweep, loft, sheet_metal or a non-cut revolve");
     }
     const ids = data.features.map((f) => f.id);
     if (new Set(ids).size !== ids.length) c.at("features", "feature ids must be unique");
+    data.features.forEach((f, i) => {
+      if (f.type !== "pattern" || !Array.isArray(f.features)) return;
+      for (const id of f.features) {
+        const j = ids.indexOf(id);
+        const src = data.features[j];
+        if (j < 0 || j >= i) c.at(`features.${i}.features`, `'${id}' must be the id of an earlier feature`);
+        else if (!PATTERNABLE.includes(src.type)) c.at(`features.${i}.features`, `'${id}' is a ${src.type}; a pattern copies ${PATTERNABLE.join(", ")}`);
+        else if (f.kind === "circular" && { Front: "Z", Top: "Y", Right: "X" }[src.plane] !== f.axis) {
+          c.at(`features.${i}`, `a circular pattern turns about the normal of its features' plane: '${id}' is on ${src.plane}, so axis must be ${{ Front: "Z", Top: "Y", Right: "X" }[src.plane]}`);
+        }
+      }
+    });
   }
   if (c.errors.length) throw new PlanError("The plan does not match the schema:\n" + c.errors.slice(0, 12).join("\n"));
   return data;

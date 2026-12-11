@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#f6f6f9">
 <meta name="description" content="Build STEP files and SOLIDWORKS 2018+ parts from a command or a drawing">
-<link rel="stylesheet" href="style.css?v=202611201100">
+<link rel="stylesheet" href="style.css?v=202612111200">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
 <body>
@@ -188,6 +188,7 @@
         <div class="stat"><dt>Volume (cm³)</dt><dd id="tb-vol" class="num">-</dd></div>
         <div class="stat"><dt>Mass (g)</dt><dd id="tb-mass" class="num">-</dd></div>
         <div class="stat"><dt>STEP check</dt><dd><span id="tb-verify" class="pill wait">Waiting</span></dd></div>
+        <div class="stat"><dt>Drawing check</dt><dd><span id="tb-check" class="pill wait">Waiting</span></dd></div>
       </dl>
       <div class="files-grid">
         <div class="file-card main">
@@ -211,6 +212,7 @@
     <div id="details" hidden>
       <div id="questions-box" class="callout" hidden>
         <h2>Please confirm</h2>
+        <p class="hint">The drawing does not say these, or the part does not match it yet. Nothing here was taken as read.</p>
         <ul id="questions"></ul>
       </div>
 
@@ -295,6 +297,6 @@
     </div>
   </form>
 </dialog>
-<script type="module" src="app.js?v=202611201100"></script>
+<script type="module" src="app.js?v=202612111200"></script>
 </body>
 </html>
