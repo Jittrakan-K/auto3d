@@ -1,7 +1,7 @@
 // Builds a plan into a real B-rep solid with OpenCASCADE (replicad, WebAssembly).
 // Same behaviour as app/cad_engine.py: each feature becomes primitive steps, and every
 // step records the volume and centre of mass the SOLIDWORKS macro must reproduce.
-import { holePoints } from "./plan.js?v=202612111400";
+import { holePoints } from "./plan.js?v=202612111600";
 
 let R = null;
 export function useKernel(replicad) { R = replicad; }
@@ -479,7 +479,8 @@ function threadName(t) {
   const m = t.trim().match(/^M(\d+(?:\.\d+)?)(?:\s*[xX×]\s*(\d+(?:\.\d+)?))?$/);
   if (!m) return null;
   const pitch = m[2] ? Number(m[2]) : JIS_PITCH[Number(m[1])];
-  return pitch ? `M${m[1]}x${pitch}` : null;
+  // SOLIDWORKS JIS sizes always show the pitch with a decimal: "M6x1.0", not "M6x1" (which Hole Wizard refuses)
+  return pitch ? `M${m[1]}x${Number.isInteger(Number(pitch)) ? Number(pitch).toFixed(1) : Number(pitch)}` : null;
 }
 
 // What the macro needs to make this hole with Hole Wizard: type, JIS fastener, size, and
